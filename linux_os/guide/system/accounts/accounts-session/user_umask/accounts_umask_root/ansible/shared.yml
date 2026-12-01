@@ -1,0 +1,26 @@
+# platform = multi_platform_all
+# reboot = false
+# strategy = restrict
+# complexity = low
+# disruption = low
+
+- name: '{{{ rule_title }}} - Check Which Root Shell Startup Files Exist'
+  ansible.builtin.stat:
+    path: '{{ item }}'
+    follow: true
+  loop:
+    - /root/.bashrc
+    - /root/.profile
+  register: result_root_shell_startup_files
+
+# Values that already satisfy the check (last two digits [2-7]7) are left
+# alone, so that applying the playbook never loosens a stricter umask.
+- name: '{{{ rule_title }}} - Replace Lenient umask Values With 0027 in Root Shell Startup Files'
+  ansible.builtin.replace:
+    path: '{{ item.item }}'
+    regexp: '^([^#\n]*\bumask)[^\S\n]+(?![0-7]*[2-7]7\b)\d+'
+    replace: '\g<1> 0027'
+  loop: '{{ result_root_shell_startup_files.results }}'
+  when:
+    - item.stat.exists
+    - item.stat.isreg
