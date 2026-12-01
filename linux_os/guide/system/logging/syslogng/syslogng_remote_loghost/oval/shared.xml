@@ -2,10 +2,16 @@
 {{%- set sng_conf_files = '^/etc/syslog-ng/(?:syslog-ng\\.conf|conf\\.d/[^/.][^/]*\\.conf)$' -%}}
 {{#- Strings and comments, which syslog-ng ignores when it parses statements. -#}}
 {{%- set sng_skip = '(?>"(?:[^"\\\\]|\\\\.)*+"|\'[^\']*+\'|#[^\\n]*+)(*SKIP)(*FAIL)' -%}}
-{{#- One token inside a destination block: a string, a comment, a word or other characters except braces. -#}}
+{{#- One token inside a block: a string, a comment, a word or other characters except braces. -#}}
 {{%- set sng_token = '(?>"(?:[^"\\\\]|\\\\.)*+"|\'[^\']*+\'|#[^\\n]*+|[^"\'#{}\\w.-]++|[\\w.-]++)' -%}}
+{{#- Whitespace or a comment, which can appear between the parts of a statement. -#}}
+{{%- set sng_ws = '(?:\\s|#[^\\n]*+)*+' -%}}
 {{#- A network driver called with a host address. -#}}
-{{%- set sng_net_driver = '(?&lt;![\\w.-])(?:network|syslog|tcp6?|udp6?)(?![\\w.-])\\s*\\(\\s*(?:"[^"]+"|\'[^\']+\'|[\\w.:-]+)' -%}}
+{{%- set sng_net_driver = '(?&lt;![\\w.-])(?:network|syslog|tcp6?|udp6?)(?![\\w.-])' ~ sng_ws ~ '\\(' ~ sng_ws ~ '(?:"[^"]+"|\'[^\']+\'|[\\w.:-]+)' -%}}
+{{#- A destination name without quotes, or in double or single quotes. The branch reset keeps the name in the first subexpression. -#}}
+{{%- set sng_dest_name = '(?|"([^"\\\\]++)"|\'([^\']++)\'|([\\w.-]++))' -%}}
+{{#- A reference to the destination whose name the subroutine n matches, with or without quotes. -#}}
+{{%- set sng_dest_ref = '(?&lt;![\\w.-])destination' ~ sng_ws ~ '\\(' ~ sng_ws ~ '(?:"(?P>n)"|\'(?P>n)\'|(?P>n))' ~ sng_ws ~ '\\)' -%}}
 <def-group>
   <definition class="compliance" id="{{{ rule_id }}}" version="1">
     {{{ oval_metadata("syslog-ng sends logs to a remote host through a destination that a log statement uses.", rule_title=rule_title) }}}
@@ -22,11 +28,11 @@
     comment="A destination uses a network driver with a host address">
     <ind:object object_ref="obj_{{{ rule_id }}}_destination" />
   </ind:textfilecontent54_test>
-  <!-- The subexpression is the name of the destination. The block is read token by
-       token, so a driver name inside a string or a comment is not matched. -->
+  <!-- The subexpression is the name of the destination, without quotes. The block is
+       read token by token, so a driver name inside a string or a comment is not matched. -->
   <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_destination" version="1">
     <ind:filepath operation="pattern match">{{{ sng_conf_files }}}</ind:filepath>
-    <ind:pattern operation="pattern match">{{{ sng_skip }}}|(?&lt;![\w.-])destination\s+([\w.-]+)\s*\{(?>(?!{{{ sng_net_driver }}}){{{ sng_token }}})*+{{{ sng_net_driver }}}</ind:pattern>
+    <ind:pattern operation="pattern match">{{{ sng_skip }}}|(?&lt;![\w.-])destination(?![\w.-]){{{ sng_ws }}}{{{ sng_dest_name }}}{{{ sng_ws }}}\{(?>(?!{{{ sng_net_driver }}}){{{ sng_token }}})*+{{{ sng_net_driver }}}</ind:pattern>
     <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
   </ind:textfilecontent54_object>
 
@@ -40,14 +46,22 @@
     <ind:pattern operation="pattern match" var_ref="var_{{{ rule_id }}}_log_regex" var_check="at least one" />
     <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
   </ind:textfilecontent54_object>
+  <!-- One regular expression per destination with a network driver. It matches a log
+       statement that references the destination at any depth, for example in an
+       embedded log path. The subroutine n is the escaped name of the destination, so
+       the name appears only once in the expression.
+       The subroutine lp reads the log statement token by token. A block that does not
+       contain the reference is skipped as a whole by the subroutine nb, and a block that
+       contains it is entered, so the reference is never matched after the closing brace
+       of the log statement or in a destination that no log statement uses. -->
   <local_variable id="var_{{{ rule_id }}}_log_regex" datatype="string" version="1"
-    comment="Regular expressions that match a reference to each destination with a network driver">
+    comment="Regular expressions that match a log statement that uses each destination with a network driver">
     <concat>
-      <literal_component>{{{ sng_skip }}}|(?&lt;![\w.-])destination\s*\(\s*</literal_component>
+      <literal_component>{{{ sng_skip }}}|(?&lt;![\w.-])log(?![\w.-]){{{ sng_ws }}}\{(?P>lp)(?(DEFINE)(?P&lt;n></literal_component>
       <escape_regex>
         <object_component item_field="subexpression" object_ref="obj_{{{ rule_id }}}_destination" />
       </escape_regex>
-      <literal_component>\s*\)</literal_component>
+      <literal_component>)(?P&lt;lp>(?>(?!{{{ sng_dest_ref }}}){{{ sng_token }}}|(?P>nb))*+(?:{{{ sng_dest_ref }}}|\{(?P>lp)))(?P&lt;nb>\{(?>(?!{{{ sng_dest_ref }}}){{{ sng_token }}}|(?P>nb))*+\}))</literal_component>
     </concat>
   </local_variable>
 </def-group>
