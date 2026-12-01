@@ -4,85 +4,12 @@
 # complexity = medium
 # disruption = medium
 
-- name: "{{{ rule_title }}} - Read Local User Accounts"
-  ansible.builtin.slurp:
-    src: /etc/passwd
-  register: dot_dirs_ownership_passwd
-
-- name: "{{{ rule_title }}} - Read Valid Login Shells"
-  ansible.builtin.slurp:
-    src: /etc/shells
-  register: dot_dirs_ownership_shells
-  failed_when: false
-
-- name: "{{{ rule_title }}} - Initialize Variables"
-  ansible.builtin.set_fact:
-    dot_dirs_ownership_valid_shells: "{{ (dot_dirs_ownership_shells.content | default('') | b64decode).splitlines() }}"
-    dot_dirs_ownership_users: []
-
-- name: "{{{ rule_title }}} - Collect Local Users With a Valid Login Shell"
-  ansible.builtin.set_fact:
-    dot_dirs_ownership_users: "{{ dot_dirs_ownership_users + [{'uid': passwd_fields[2], 'home': passwd_fields[5]}] }}"
-  loop: "{{ (dot_dirs_ownership_passwd.content | b64decode).splitlines() }}"
-  loop_control:
-    label: "{{ passwd_fields[0] }}"
-  vars:
-    passwd_fields: "{{ item.split(':', 6) }}"
-  when:
-    - passwd_fields | length == 7
-    - passwd_fields[6] in dot_dirs_ownership_valid_shells
-    - passwd_fields[6] is not search('/(nologin|false)$')
-
-- name: "{{{ rule_title }}} - Get Filesystem Type of Home Directories"
-  ansible.builtin.command:
-    argv:
-      - findmnt
-      - --noheadings
-      - --output
-      - FSTYPE
-      - --target
-      - "{{ item.home }}"
-  loop: "{{ dot_dirs_ownership_users }}"
-  loop_control:
-    label: "{{ item.home }}"
-  register: dot_dirs_ownership_home_fstypes
-  changed_when: false
-  check_mode: false
-  failed_when: false
-
-# find makes the change itself, from the parent directory of each match, so
-# that no path is used after its owner had a chance to replace part of it.
-# It prints one character per directory it changes. Errors are not fatal, as
-# a directory can disappear while find runs.
-- name: "{{{ rule_title }}} - Ensure Dot Directories Are Owned by Their User"
-  ansible.builtin.command:
-    argv:
-      - find
-      - "{{ item.item.home }}"
-      - -xdev
-      - -mindepth
-      - "1"
-      - -type
-      - d
-      - -name
-      - ".*"
-      - "!"
-      - -uid
-      - "{{ item.item.uid }}"
-      - -printf
-      - x
-      - -execdir
-      - chown
-      - -h
-      - "{{ item.item.uid }}"
-      - "{}"
-      - +
-  environment:
-    PATH: /usr/sbin:/usr/bin:/sbin:/bin
-  loop: "{{ dot_dirs_ownership_home_fstypes.results }}"
-  loop_control:
-    label: "{{ item.item.home }}"
-  register: dot_dirs_ownership_fixed
-  changed_when: dot_dirs_ownership_fixed.stdout | default('') | length > 0
-  failed_when: false
-  when: item.stdout | default('') | trim not in ["nfs", "nfs4", "cifs", "smbfs", "smb3", "fuse.sshfs", "afs", "ncpfs", "glusterfs", "ceph"]
+{{{
+    ansible_fix_local_interactive_users_dot_dirs(
+        rule_title=rule_title,
+        var_prefix="dot_dirs_ownership",
+        task_title="Ensure Dot Directories Are Owned by Their User",
+        find_args=["!", "-uid", "{{ item.item.uid }}", "-printf", "x",
+                   "-execdir", "chown", "-h", "+{{ item.item.uid }}", "{}", "+"]
+    )
+}}}

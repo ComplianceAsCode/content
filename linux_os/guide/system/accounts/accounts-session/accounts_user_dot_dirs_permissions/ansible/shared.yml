@@ -4,102 +4,21 @@
 # complexity = medium
 # disruption = medium
 
-- name: "{{{ rule_title }}} - Read Local User Accounts"
-  ansible.builtin.slurp:
-    src: /etc/passwd
-  register: dot_dirs_permissions_passwd
-
-- name: "{{{ rule_title }}} - Read Valid Login Shells"
-  ansible.builtin.slurp:
-    src: /etc/shells
-  register: dot_dirs_permissions_shells
-  failed_when: false
-
-- name: "{{{ rule_title }}} - Initialize Variables"
-  ansible.builtin.set_fact:
-    dot_dirs_permissions_valid_shells: "{{ (dot_dirs_permissions_shells.content | default('') | b64decode).splitlines() }}"
-    dot_dirs_permissions_users: []
-
-- name: "{{{ rule_title }}} - Collect Local Users With a Valid Login Shell"
-  ansible.builtin.set_fact:
-    dot_dirs_permissions_users: "{{ dot_dirs_permissions_users + [{'home': passwd_fields[5]}] }}"
-  loop: "{{ (dot_dirs_permissions_passwd.content | b64decode).splitlines() }}"
-  loop_control:
-    label: "{{ passwd_fields[0] }}"
-  vars:
-    passwd_fields: "{{ item.split(':', 6) }}"
-  when:
-    - passwd_fields | length == 7
-    - passwd_fields[6] in dot_dirs_permissions_valid_shells
-    - passwd_fields[6] is not search('/(nologin|false)$')
-
-- name: "{{{ rule_title }}} - Get Filesystem Type of Home Directories"
-  ansible.builtin.command:
-    argv:
-      - findmnt
-      - --noheadings
-      - --output
-      - FSTYPE
-      - --target
-      - "{{ item.home }}"
-  loop: "{{ dot_dirs_permissions_users }}"
-  loop_control:
-    label: "{{ item.home }}"
-  register: dot_dirs_permissions_home_fstypes
-  changed_when: false
-  check_mode: false
-  failed_when: false
-
-# .ssh may not grant any group or other access, other dot directories may not
-# grant group write or any other access.
-# find makes the change itself, from the parent directory of each match, so
-# that no path is used after its owner had a chance to replace part of it.
-# It prints one character per directory it changes. Errors are not fatal, as
-# a directory can disappear while find runs.
-- name: "{{{ rule_title }}} - Ensure Dot Directories Have Restrictive Mode"
-  ansible.builtin.command:
-    argv:
-      - find
-      - "{{ item.item.home }}"
-      - -xdev
-      - -mindepth
-      - "1"
-      - -type
-      - d
-      - -name
-      - ".*"
-      - (
-      - -name
-      - .ssh
-      - -perm
-      - /0077
-      - -printf
-      - x
-      - -execdir
-      - chmod
-      - go-rwx
-      - "{}"
-      - +
-      - -o
-      - "!"
-      - -name
-      - .ssh
-      - -perm
-      - /0027
-      - -printf
-      - x
-      - -execdir
-      - chmod
-      - g-w,o-rwx
-      - "{}"
-      - +
-      - )
-  environment:
-    PATH: /usr/sbin:/usr/bin:/sbin:/bin
-  loop: "{{ dot_dirs_permissions_home_fstypes.results }}"
-  loop_control:
-    label: "{{ item.item.home }}"
-  register: dot_dirs_permissions_fixed
-  changed_when: dot_dirs_permissions_fixed.stdout | default('') | length > 0
-  failed_when: false
-  when: item.stdout | default('') | trim not in ["nfs", "nfs4", "cifs", "smbfs", "smb3", "fuse.sshfs", "afs", "ncpfs", "glusterfs", "ceph"]
+{{#
+    .ssh may not grant any group or other access, other dot directories may
+    not grant group write or any other access.
+#}}
+{{{
+    ansible_fix_local_interactive_users_dot_dirs(
+        rule_title=rule_title,
+        var_prefix="dot_dirs_permissions",
+        task_title="Ensure Dot Directories Have Restrictive Mode",
+        find_args=["(",
+                   "-name", ".ssh", "-perm", "/0077", "-printf", "x",
+                   "-execdir", "chmod", "go-rwx", "{}", "+",
+                   "-o",
+                   "!", "-name", ".ssh", "-perm", "/0027", "-printf", "x",
+                   "-execdir", "chmod", "g-w,o-rwx", "{}", "+",
+                   ")"]
+    )
+}}}
