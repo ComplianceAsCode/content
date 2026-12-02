@@ -6,7 +6,8 @@ else
   GROUP=root
 fi
 if LC_ALL=C grep -iw ^log_file /etc/audit/auditd.conf; then
-  DIR=$(awk -F "=" '/^log_file/ {print $2}' /etc/audit/auditd.conf | tr -d ' ' | rev | cut -d"/" -f2- | rev)
+  LOG_FILE=$(awk -F "=" '/^log_file/ {print $2}' /etc/audit/auditd.conf | tr -d ' ')
+  DIR=${LOG_FILE%/*}
 else
   DIR="/var/log/audit"
 fi
@@ -14,4 +15,4 @@ fi
 {{% if product == "ol8" %}}
 GROUP="root"
 {{% endif %}}
-find ${DIR} -type d -exec chgrp ${GROUP} {} \;
+find "$DIR" -type d -exec chgrp ${GROUP} {} \;
