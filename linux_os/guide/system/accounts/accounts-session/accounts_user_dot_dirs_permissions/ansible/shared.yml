@@ -1,0 +1,24 @@
+# platform = multi_platform_ubuntu
+# reboot = false
+# strategy = restrict
+# complexity = medium
+# disruption = medium
+
+{{#
+    .ssh may not grant any group or other access, other dot directories may
+    not grant group write or any other access.
+#}}
+{{{
+    ansible_fix_local_interactive_users_dot_dirs(
+        rule_title=rule_title,
+        var_prefix="dot_dirs_permissions",
+        task_title="Ensure Dot Directories Have Restrictive Mode",
+        find_args=["(",
+                   "-name", ".ssh", "-perm", "/0077", "-printf", "x",
+                   "-execdir", "chmod", "go-rwx", "{}", "+",
+                   "-o",
+                   "!", "-name", ".ssh", "-perm", "/0027", "-printf", "x",
+                   "-execdir", "chmod", "g-w,o-rwx", "{}", "+",
+                   ")"]
+    )
+}}}

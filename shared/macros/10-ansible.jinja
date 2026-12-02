@@ -2793,3 +2793,108 @@ lines will be inserted at the beginning of the profile.
   when: {{{ login_defs_correctly }}}.matched == 0 or {{{ login_defs_has_parameter }}}.matched != 1
 
 {{%- endmacro %}}
+
+
+{{#
+  Change the dot directories below the home directories of local interactive
+  users that do not meet a condition.
+
+  The users are the accounts in /etc/passwd whose shell is listed in
+  /etc/shells and is not nologin or false. Home directories on network
+  filesystems are skipped. Each remaining home directory is searched with
+  ``find -xdev`` for directories whose name starts with a dot, and
+  ``find_args`` selects the ones to change and changes them.
+
+  find makes the change itself, from the parent directory of each match, so
+  that no path is used after its owner had a chance to replace part of it.
+  It has to print one character for each directory it changes, which is how
+  the task knows that something changed. Errors of find are not fatal, as a
+  directory can disappear while find runs.
+
+:param rule_title: Rule title, used as the prefix of the task names
+:type rule_title: str
+:param var_prefix: Prefix of the Ansible variables the tasks register, unique to the rule
+:type var_prefix: str
+:param task_title: Title of the task that changes the directories
+:type task_title: str
+:param find_args: Arguments of find that follow ``-name ".*"``: the tests that
+    select the directories to change, ``-printf x`` and an ``-execdir`` action.
+    ``{{ item.item.uid }}`` and ``{{ item.item.gid }}`` are the UID and the
+    primary GID of the user whose home directory is searched. Pass them to
+    chown and chgrp with a leading ``+``, otherwise a login or group name made
+    only of digits takes precedence over the numeric ID.
+:type find_args: list[str]
+
+#}}
+{{%- macro ansible_fix_local_interactive_users_dot_dirs(rule_title, var_prefix, task_title, find_args) %}}
+- name: "{{{ rule_title }}} - Read Local User Accounts"
+  ansible.builtin.slurp:
+    src: /etc/passwd
+  register: {{{ var_prefix }}}_passwd
+
+- name: "{{{ rule_title }}} - Read Valid Login Shells"
+  ansible.builtin.slurp:
+    src: /etc/shells
+  register: {{{ var_prefix }}}_shells
+  failed_when: false
+
+- name: "{{{ rule_title }}} - Initialize Variables"
+  ansible.builtin.set_fact:
+    {{{ var_prefix }}}_valid_shells: "{{ ({{{ var_prefix }}}_shells.content | default('') | b64decode).splitlines() }}"
+    {{{ var_prefix }}}_users: []
+
+- name: "{{{ rule_title }}} - Collect Local Users With a Valid Login Shell"
+  ansible.builtin.set_fact:
+    {{{ var_prefix }}}_users: "{{ {{{ var_prefix }}}_users + [{'uid': passwd_fields[2], 'gid': passwd_fields[3], 'home': passwd_fields[5]}] }}"
+  loop: "{{ ({{{ var_prefix }}}_passwd.content | b64decode).splitlines() }}"
+  loop_control:
+    label: "{{ passwd_fields[0] }}"
+  vars:
+    passwd_fields: "{{ item.split(':', 6) }}"
+  when:
+    - passwd_fields | length == 7
+    - passwd_fields[6] in {{{ var_prefix }}}_valid_shells
+    - passwd_fields[6] is not search('/(nologin|false)$')
+
+- name: "{{{ rule_title }}} - Get Filesystem Type of Home Directories"
+  ansible.builtin.command:
+    argv:
+      - findmnt
+      - --noheadings
+      - --output
+      - FSTYPE
+      - --target
+      - "{{ item.home }}"
+  loop: "{{ {{{ var_prefix }}}_users }}"
+  loop_control:
+    label: "{{ item.home }}"
+  register: {{{ var_prefix }}}_home_fstypes
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: "{{{ rule_title }}} - {{{ task_title }}}"
+  ansible.builtin.command:
+    argv:
+      - find
+      - "{{ item.item.home }}"
+      - -xdev
+      - -mindepth
+      - "1"
+      - -type
+      - d
+      - -name
+      - ".*"
+{{%- for arg in find_args %}}
+      - {{{ arg | tojson }}}
+{{%- endfor %}}
+  environment:
+    PATH: /usr/sbin:/usr/bin:/sbin:/bin
+  loop: "{{ {{{ var_prefix }}}_home_fstypes.results }}"
+  loop_control:
+    label: "{{ item.item.home }}"
+  register: {{{ var_prefix }}}_fixed
+  changed_when: {{{ var_prefix }}}_fixed.stdout | default('') | length > 0
+  failed_when: false
+  when: item.stdout | default('') | trim not in ["nfs", "nfs4", "cifs", "smbfs", "smb3", "fuse.sshfs", "afs", "ncpfs", "glusterfs", "ceph"]
+{{%- endmacro %}}

@@ -1,0 +1,15 @@
+# platform = multi_platform_ubuntu
+# reboot = false
+# strategy = restrict
+# complexity = medium
+# disruption = medium
+
+{{{
+    ansible_fix_local_interactive_users_dot_dirs(
+        rule_title=rule_title,
+        var_prefix="dot_dirs_groupownership",
+        task_title="Ensure Dot Directories Are Group-Owned by the Primary Group of Their User",
+        find_args=["!", "-gid", "{{ item.item.gid }}", "-printf", "x",
+                   "-execdir", "chgrp", "-h", "+{{ item.item.gid }}", "{}", "+"]
+    )
+}}}
