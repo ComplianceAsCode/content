@@ -52,10 +52,12 @@ _REPO_ROOT = _SCRIPT_DIR.parent.parent
 sys.path.insert(0, str(_SCRIPT_DIR))
 from gemara.catalog import GemaraCatalogBuilder
 from gemara.frameworks import (
+    COMPLIANCEASCODE_AUTHOR,
     Framework,
     framework_for_control_file,
     get_framework,
     known_frameworks,
+    product_display,
 )
 from gemara.guidance import (
     GemaraGuidanceCatalogBuilder,
@@ -72,6 +74,7 @@ from gemara.profiles import (
     sanitize_id,
 )
 from gemara.schema import (
+    GEMARA_VERSION,
     validate_catalog,
     validate_guidance,
     validate_mapping,
@@ -695,6 +698,135 @@ def build_framework_catalog(product, repo_root, build_data, stem, validate):
         return None
 
 
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def merge_catalogs(
+    product: str,
+    resolved,
+    catalogs: List[Dict[str, Any]],
+    extra_rules: List[str],
+) -> Dict[str, Any]:
+    """Merge several catalogs into one with globally unique requirement ids.
+
+    complyctl rejects a bundle that declares the same requirement id twice
+    (within a catalog or across the catalogs it imports). A profile built from
+    more than one control file, or that selects rules outside its control file,
+    therefore imports a single merged catalog: controls are concatenated,
+    duplicate control ids and requirement ids are kept once (first source wins),
+    and uncovered rules are added as standalone controls.
+    """
+    seen_ctrl: set = set()
+    seen_req: set = set()
+    controls: List[Dict[str, Any]] = []
+    groups: List[Dict[str, Any]] = []
+    group_ids: set = set()
+    app_groups: List[Dict[str, Any]] = []
+    app_ids: set = set()
+
+    for catalog in catalogs:
+        for group in catalog.get("groups", []):
+            if group["id"] not in group_ids:
+                group_ids.add(group["id"])
+                groups.append(group)
+        for app in catalog["metadata"].get("applicability-groups", []):
+            if app["id"] not in app_ids:
+                app_ids.add(app["id"])
+                app_groups.append(app)
+        for ctrl in catalog.get("controls", []):
+            if ctrl["id"] in seen_ctrl:
+                continue
+            seen_ctrl.add(ctrl["id"])
+            original = ctrl.get("assessment-requirements", [])
+            kept = []
+            for req in original:
+                rid = req.get("id")
+                if not rid or rid in seen_req:
+                    continue
+                seen_req.add(rid)
+                kept.append(req)
+            if not kept:
+                applicability = (
+                    original[0].get("applicability") if original else None
+                ) or [f"{product}-all"]
+                suffix = "shared-requirements" if original else "no-automated-check"
+                text = (
+                    "The requirements for this control are declared by another "
+                    "control in this catalog (requirement ids are unique per catalog)."
+                    if original
+                    else "This control has no automated checks. Manual assessment required."
+                )
+                kept = [{
+                    "id": f"{ctrl['id']}-{suffix}",
+                    "state": "Active",
+                    "text": text,
+                    "applicability": applicability,
+                }]
+            merged_ctrl = dict(ctrl)
+            merged_ctrl["assessment-requirements"] = kept
+            controls.append(merged_ctrl)
+
+    if extra_rules:
+        if "rules" not in group_ids:
+            group_ids.add("rules")
+            groups.append({
+                "id": "rules",
+                "title": "Rules",
+                "description": "Rules selected outside the backing control files",
+            })
+        if f"{product}-all" not in app_ids:
+            app_ids.add(f"{product}-all")
+            app_groups.append({
+                "id": f"{product}-all",
+                "title": f"{product_display(product)} (all rules)",
+                "description": f"All ComplianceAsCode rules for {product_display(product)}",
+            })
+        applicability = [f"{product}-all"]
+        for rid in extra_rules:
+            if rid in seen_req:
+                continue
+            seen_req.add(rid)
+            controls.append({
+                "id": rid,
+                "title": rid,
+                "objective": f"Rule '{rid}' is satisfied",
+                "group": "rules",
+                "state": "Active",
+                "assessment-requirements": [{
+                    "id": rid,
+                    "state": "Active",
+                    "text": f"Rule '{rid}' MUST be verified",
+                    "applicability": applicability,
+                }],
+            })
+
+    primary = catalogs[0]["metadata"]
+    source_ids = ", ".join(c["metadata"]["id"] for c in catalogs)
+    metadata = {
+        "id": f"{sanitize_id(product)}-{sanitize_id(resolved.name)}-catalog",
+        "type": "ControlCatalog",
+        "gemara-version": GEMARA_VERSION,
+        "description": (
+            f"Combined ControlCatalog for the '{resolved.name}' profile on "
+            f"{product_display(product)}: {source_ids}"
+            + (f", plus {len(extra_rules)} rule(s) outside those control files"
+               if extra_rules else "")
+            + ". Requirement ids are unique per catalog, as complyctl requires."
+        ),
+        "author": dict(COMPLIANCEASCODE_AUTHOR),
+        "version": primary.get("version") or "",
+        "date": _now_iso(),
+        "applicability-groups": app_groups or primary.get("applicability-groups", []),
+    }
+    return {
+        "metadata": metadata,
+        "title": resolved.title,
+        "groups": groups,
+        "controls": controls,
+    }
+
+
 def export_profiles_for_product(
     product: str,
     repo_root: Path,
@@ -770,10 +902,11 @@ def export_profiles_for_product(
             continue
 
         # --- choose catalog(s) ---------------------------------------------
-        # Import every control file the profile is built from, not just the
-        # first: BSI spans two control files, and a profile that extends another
-        # (cui_enhanced -> cui) inherits the parent's control file too.
-        catalogs: List[Dict[str, Any]] = []
+        # Collect every framework catalog the profile is built from (BSI spans
+        # two control files; cui_enhanced -> cui and stig_gui -> stig inherit the
+        # parent's control file). A rule the profile selects but no framework
+        # catalog covers (OSPP's extras) is an "extra".
+        source_catalogs: List[Dict[str, Any]] = []
         covered: set = set()
         stems = profile_control_stems(product, repo_root, build_dir, resolved)
         for stem in stems:
@@ -784,27 +917,25 @@ def export_profiles_for_product(
             entry = catalog_cache[stem]
             if entry:
                 catalog, _framework, req_ids = entry
-                catalogs.append(catalog)
+                source_catalogs.append(catalog)
                 covered |= req_ids
 
-        # Any selected rule not covered by a framework catalog — a frameworkless
-        # profile, or a profile that adds rules outside its control file (e.g.
-        # OSPP) — is supplemented by the shared per-product rules catalog.
         uncovered = [r for r in resolved.rules if r not in covered]
-        if uncovered:
-            catalogs.append(get_shared_rules_catalog())
 
-        if not catalogs:  # defensive: no control file and no rules universe
-            catalogs.append(get_shared_rules_catalog())
+        # complyctl requires requirement ids to be globally unique across the
+        # catalogs of a bundle (and within a catalog). A profile therefore
+        # imports either a single shared catalog, or — when it needs several
+        # sources or has uncovered rules — one per-profile *merged* catalog with
+        # the requirement ids deduplicated (first source wins).
+        if not source_catalogs:
+            unique_catalogs = [get_shared_rules_catalog()]
+        elif len(source_catalogs) == 1 and not uncovered:
+            unique_catalogs = list(source_catalogs)
+        else:
+            unique_catalogs = [
+                merge_catalogs(product, resolved, source_catalogs, uncovered)
+            ]
 
-        # De-duplicate catalogs by id, preserving order, then write them.
-        seen_ids: set = set()
-        unique_catalogs: List[Dict[str, Any]] = []
-        for catalog in catalogs:
-            cid = catalog["metadata"]["id"]
-            if cid not in seen_ids:
-                seen_ids.add(cid)
-                unique_catalogs.append(catalog)
         for catalog in unique_catalogs:
             write_catalog_once(catalog)
 

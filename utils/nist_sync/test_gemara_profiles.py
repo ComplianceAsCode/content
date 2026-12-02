@@ -2,16 +2,15 @@
 """
 Tests for the profile-driven Gemara export (export_to_gemara.py --mode profiles).
 
-Runs the real exporter for one profile into a temporary tree, then loads the
-generated Policy and the ControlCatalog(s) it imports and verifies that:
-  1. the profile's customizations are honored (unselected rule absent, variable
-     overrides captured as parameters);
-  2. the assessment-plan count matches the resolved selection exactly;
-  3. EVERY assessment-plan requirement-id is covered by an imported catalog —
-     the invariant complyctl relies on to resolve a plan (regression guard for
-     CUI cross-policy references and multi-control-file / extra-rule profiles);
+Runs the real exporter for one or more profiles into a temporary tree, then
+loads each generated Policy and the ControlCatalog(s) it imports and verifies:
+  1. the profile's customizations are honored (plan set == resolved selection);
+  2. EVERY assessment-plan requirement-id is covered by an imported catalog;
+  3. no requirement id is declared by more than one imported catalog, and no
+     catalog declares the same id twice (complyctl rejects both);
   4. variable parameters carry the resolved *value* the check uses, not the
-     profile's option selector (e.g. var_password_pam_ucredit -> -1, not 1);
+     profile's option selector (var_password_pam_ucredit -> -1, not 1), and are
+     captured whether the variable is used by OVAL or only by remediation;
   5. the Policy advertises the same benchmark version as the catalog it imports,
      and catalog ids carry no version suffix (version lives in metadata.version).
 
@@ -20,7 +19,7 @@ Build first:  ./build_product rhel9   (or --datastream)
 Usage:
     python3 utils/nist_sync/test_gemara_profiles.py
     python3 utils/nist_sync/test_gemara_profiles.py --product rhel9 --profile stig
-    python3 utils/nist_sync/test_gemara_profiles.py --expect-var login_banner_text
+    python3 utils/nist_sync/test_gemara_profiles.py --profile stig --expect-var login_banner_text
 """
 
 import argparse
@@ -38,6 +37,20 @@ from export_to_gemara import export_profiles_for_product  # noqa: E402
 from gemara.builddata import BuildData  # noqa: E402
 from gemara.profiles import read_resolved_profile  # noqa: E402
 
+# (rule, variable, profile selector). Regression cases for variables referenced
+# only by remediation, which the OVAL-derived rule-variable mapping does not see.
+EXPECTED_PARAMS = {
+    "rhel9": {
+        "stig": (
+            ("accounts_password_pam_minlen", "var_password_pam_minlen", None),
+            ("networkmanager_dns_mode", "var_networkmanager_dns_mode", "explicit_default"),
+        ),
+        "ospp": (
+            ("enable_authselect", "var_authselect_profile", "minimal"),
+        ),
+    },
+}
+
 
 class Result:
     def __init__(self):
@@ -53,52 +66,45 @@ def _load_yaml(path: Path):
     return YAML().load(path.read_text())
 
 
-def _catalog_req_ids(catalog) -> set:
-    return {
+def _catalog_req_ids(catalog) -> list:
+    """List (not set) of every assessment-requirement id a catalog declares.
+
+    A list exposes duplicates: complyctl rejects a requirement id declared twice
+    within a catalog or by two catalogs in the same bundle.
+    """
+    return [
         req.get("id")
         for ctrl in catalog.get("controls", [])
         for req in ctrl.get("assessment-requirements", [])
-    }
+    ]
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--product", default="rhel9")
-    ap.add_argument("--profile", default="stig")
-    ap.add_argument("--unselected-rule", default="audit_rules_immutable_login_uids")
-    ap.add_argument("--expect-var", default="var_password_pam_minlen")
-    args = ap.parse_args()
-
+def test_profile(product: str, profile_name: str, expect_var, unselected_rule, r: Result) -> None:
     build_dir = _REPO_ROOT / "build"
-    prof = build_dir / args.product / "profiles" / f"{args.profile}.profile"
+    prof = build_dir / product / "profiles" / f"{profile_name}.profile"
     if not prof.exists():
         sys.stderr.write(
-            f"ERROR: {prof} not found. Build first: ./build_product {args.product}\n"
+            f"ERROR: {prof} not found. Build first: ./build_product {product}\n"
         )
         sys.exit(3)
 
-    r = Result()
     resolved = read_resolved_profile(prof)
-    print(f"Profile: {resolved.name}  rules={len(resolved.rules)} "
+    print(f"\nProfile: {resolved.name}  rules={len(resolved.rules)} "
           f"vars={len(resolved.variables)}  policies={resolved.policies}")
 
-    # --- run the real exporter into a temp tree --------------------------
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         export_profiles_for_product(
-            args.product, _REPO_ROOT, build_dir, out,
-            profiles_want={args.profile}, skip=set(),
+            product, _REPO_ROOT, build_dir, out,
+            profiles_want={profile_name}, skip=set(),
             validate=True, verbose=False,
         )
-        policies_dir = out / "governance" / "policies"
-        catalogs_dir = out / "governance" / "catalogs"
-        pid = f"{args.product}-{args.profile}".replace("_", "-")
-        policy = _load_yaml(policies_dir / f"{pid}-policy.yaml")
-        imported = {
-            ref["reference-id"] for ref in policy["imports"]["catalogs"]
-        }
+        pid = f"{product}-{profile_name}".replace("_", "-")
+        policy = _load_yaml(out / "governance" / "policies" / f"{pid}-policy.yaml")
+        imported = [ref["reference-id"] for ref in policy["imports"]["catalogs"]]
         catalogs = {
-            cid: _load_yaml(catalogs_dir / f"{cid}-catalog.yaml") for cid in imported
+            cid: _load_yaml(out / "governance" / "catalogs" / f"{cid}-catalog.yaml")
+            for cid in imported
         }
 
     plans = policy["adherence"]["assessment-plans"]
@@ -106,40 +112,69 @@ def main() -> None:
 
     # --- customization fidelity ------------------------------------------
     print("\n[1] Customization fidelity")
-    r.check(args.unselected_rule not in resolved.rules,
-            f"unselected rule {args.unselected_rule!r} absent from resolved selection")
-    r.check(args.unselected_rule not in plan_ids,
-            "unselected rule absent from assessment-plans")
     r.check(len(plans) == len(resolved.rules),
             f"assessment-plan count matches resolved rules: {len(plans)}")
+    if unselected_rule:
+        r.check((unselected_rule in resolved.rules) == (unselected_rule in plan_ids),
+                f"rule {unselected_rule!r} presence matches the resolved selection")
 
-    # --- catalog coverage (the key invariant) -----------------------------
-    print("\n[2] Catalog coverage")
-    covered = set().union(*(_catalog_req_ids(c) for c in catalogs.values())) \
-        if catalogs else set()
+    # --- catalog coverage + uniqueness -----------------------------------
+    print("\n[2] Catalog coverage and uniqueness")
+    req_ids_by_catalog = {cid: _catalog_req_ids(c) for cid, c in catalogs.items()}
+    covered = {rid for ids in req_ids_by_catalog.values() for rid in ids}
     uncovered = plan_ids - covered
     r.check(not uncovered,
             f"every assessment-plan requirement-id is covered by an imported "
             f"catalog (uncovered={len(uncovered)})")
-    if uncovered:
-        for rid in sorted(uncovered)[:8]:
-            print(f"        uncovered: {rid}")
+    for rid in sorted(uncovered)[:8]:
+        print(f"        uncovered: {rid}")
+
+    intra_dups = {
+        cid: len(ids) - len(set(ids)) for cid, ids in req_ids_by_catalog.items()
+        if len(ids) != len(set(ids))
+    }
+    r.check(not intra_dups,
+            f"no catalog declares the same requirement-id twice ({intra_dups})")
+
+    owners = {}
+    for cid, ids in req_ids_by_catalog.items():
+        for rid in set(ids):
+            owners.setdefault(rid, []).append(cid)
+    cross_dupes = {rid: cids for rid, cids in owners.items() if len(cids) > 1}
+    r.check(not cross_dupes,
+            f"no requirement-id is declared by more than one imported catalog "
+            f"(dupes={len(cross_dupes)})")
+    for rid, cids in sorted(cross_dupes.items())[:8]:
+        print(f"        duplicate: {rid!r} declared by {cids}")
 
     # --- variable capture + value resolution ------------------------------
     print("\n[3] Variable parameters")
-    build_data = BuildData(args.product, build_dir)
-    params_by_var = {
-        p["id"]: p
-        for plan in plans
-        for p in plan.get("parameters", [])
-    }
-    r.check(args.expect_var in params_by_var,
-            f"variable {args.expect_var!r} captured as a plan parameter")
+    build_data = BuildData(product, build_dir)
+    params_by_var = {p["id"]: p for plan in plans for p in plan.get("parameters", [])}
+    if expect_var:
+        r.check(expect_var in params_by_var,
+                f"variable {expect_var!r} captured as a plan parameter")
 
-    # Every parameter value must be the resolved value, not the option selector.
+    plans_by_rule = {plan["id"]: plan for plan in plans}
     selectors = {}
     for k, v in resolved.variables:
         selectors.setdefault(k, v)
+    for rule, var, selector in EXPECTED_PARAMS.get(product, {}).get(profile_name, ()):
+        r.check(rule in plans_by_rule, f"rule {rule!r} is selected for {profile_name}")
+        if selector is not None:
+            r.check(selectors.get(var) == selector,
+                    f"profile selects {var}={selector} (got {selectors.get(var)!r})")
+        selected = selectors.get(var)
+        if selected is None:
+            continue
+        expected_value = build_data.resolve_variable_value(var, selected)
+        rule_params = {
+            p["id"]: p for p in plans_by_rule.get(rule, {}).get("parameters", [])
+        }
+        got = rule_params.get(var, {}).get("accepted-values")
+        r.check(got == [expected_value],
+                f"{rule} captures {var}={expected_value!r} (got {got!r})")
+
     mismatches = []
     for var, prm in params_by_var.items():
         sel = selectors.get(var)
@@ -169,6 +204,23 @@ def main() -> None:
             print(f"        {cid}: id carries version suffix {cat_version!r}")
     r.check(version_ok,
             "each mapping-reference version matches its catalog, no version in id")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--product", default="rhel9")
+    ap.add_argument("--profile", help="test one profile (default: STIG, OSPP and BSI on rhel9)")
+    ap.add_argument("--unselected-rule", default="audit_rules_immutable_login_uids")
+    ap.add_argument("--expect-var", help="additionally require this variable in any plan")
+    args = ap.parse_args()
+
+    profiles = [args.profile] if args.profile else (
+        ["stig", "ospp", "bsi"] if args.product == "rhel9" else ["stig"]
+    )
+    r = Result()
+    for profile_name in profiles:
+        test_profile(args.product, profile_name, args.expect_var,
+                     args.unselected_rule, r)
 
     print("\n" + "=" * 56)
     print(f"SUMMARY: {'FAILED' if r.failed else 'OK'} ({r.failed} failed)")
