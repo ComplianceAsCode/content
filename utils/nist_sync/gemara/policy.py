@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import ssg.products
 
+from .catalog import is_placeholder_requirement
 from .frameworks import Framework, NistFramework
 from .schema import GEMARA_VERSION
 
@@ -106,7 +107,7 @@ def extract_rules_from_catalog(
 
         for req in reqs:
             req_id = req.get("id", "")
-            if req_id == "no-automated-check":
+            if is_placeholder_requirement(req_id):
                 continue
             text = req.get("text", "")
             if text.startswith("Variable '"):

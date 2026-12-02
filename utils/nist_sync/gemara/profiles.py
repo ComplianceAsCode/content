@@ -109,16 +109,21 @@ def pair_vars_to_rules(
 
     out: List[ProfileRuleEntry] = []
     for rule_id in rules:
-        if rule_var_map:
-            used = [v for v in rule_var_map.get(rule_id, []) if v in selectors]
-        else:
-            if text_idx is None:
-                text_idx = _rule_content_index()
-            content = text_idx.get(rule_id, "")
-            used = [v for v in selectors if v in content]
+        # Union of two complementary sources, because neither alone is complete:
+        #   * rule_variable_mapping.json catches variables used only by OVAL or a
+        #     template (absent from rule.yml);
+        #   * rule.yml text catches variables used only by remediation (e.g.
+        #     var_networkmanager_dns_mode, var_authselect_profile), which the
+        #     OVAL-derived mapping never sees.
+        used = {v for v in rule_var_map.get(rule_id, []) if v in selectors}
+        if text_idx is None:
+            text_idx = _rule_content_index()
+        content = text_idx.get(rule_id, "")
+        if content:
+            used |= {v for v in selectors if v in content}
 
         params: List[Tuple[str, str, str]] = []
-        for var in sorted(set(used)):
+        for var in sorted(used):
             selector = selectors[var]
             value = (
                 build_data.resolve_variable_value(var, selector)
