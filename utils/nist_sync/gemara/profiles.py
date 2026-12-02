@@ -21,12 +21,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .frameworks import COMPLIANCEASCODE_AUTHOR, Framework, product_display
+from .frameworks import COMPLIANCEASCODE_AUTHOR, product_display
 from .policy import _humanize_var_name, _rule_content_index  # reuse pairing helpers
 from .schema import GEMARA_VERSION
 
-# (rule_id, [(var_name, var_value), ...])
-ProfileRuleEntry = Tuple[str, List[Tuple[str, str]]]
+# (rule_id, [(var_name, selector, resolved_value), ...])
+# selector is the profile's option key (e.g. "1", "10_min"); resolved_value is
+# the value the check actually uses (e.g. "-1", "600") — see BuildData.
+ProfileRuleEntry = Tuple[str, List[Tuple[str, str, str]]]
 
 
 def _now_iso() -> str:
@@ -75,20 +77,55 @@ def read_resolved_profile(path: Path) -> ResolvedProfile:
 
 
 def pair_vars_to_rules(
-    rules: List[str], variables: List[Tuple[str, str]]
+    rules: List[str],
+    variables: List[Tuple[str, str]],
+    build_data: Optional[Any] = None,
 ) -> List[ProfileRuleEntry]:
-    """Attach each profile variable to the selected rules whose rule.yml uses it.
+    """Attach each profile variable to the selected rules whose checks use it.
 
-    Mirrors the control-file pairing in gemara.policy: CaC lists rules and
-    variables as flat siblings, so we pair them by scanning rule.yml content.
+    CaC lists rules and variables as flat siblings in a profile, so they must be
+    paired. Two concerns the naive "scan rule.yml text" approach gets wrong:
+
+    * A variable can be referenced only by a rule's OVAL or a template, never by
+      ``rule.yml`` — e.g. STIG's ``login_banner_text``. We therefore prefer the
+      build's ``rule_variable_mapping.json`` (derived from the built OVAL), via
+      ``build_data.rule_variables()``, and fall back to text matching only when
+      that mapping is unavailable.
+    * The profile records an option *selector* (``var_password_pam_ucredit=1``),
+      but the OpenSCAP provider writes the parameter verbatim as a
+      ``<set-value>``. We resolve the selector to the value the check uses
+      (``-1``) through ``build_data.resolve_variable_value``.
     """
-    idx = _rule_content_index()
+    # Keep the first selector seen for each variable, preserving profile order.
+    selectors: Dict[str, str] = {}
+    for var, sel in variables:
+        if var and var not in selectors:
+            selectors[var] = sel
+
+    rule_var_map: Dict[str, List[str]] = (
+        build_data.rule_variables() if build_data is not None else {}
+    )
+    text_idx: Optional[Dict[str, str]] = None
+
     out: List[ProfileRuleEntry] = []
     for rule_id in rules:
-        content = idx.get(rule_id, "")
-        params = sorted(
-            (var, val) for (var, val) in variables if var and var in content
-        )
+        if rule_var_map:
+            used = [v for v in rule_var_map.get(rule_id, []) if v in selectors]
+        else:
+            if text_idx is None:
+                text_idx = _rule_content_index()
+            content = text_idx.get(rule_id, "")
+            used = [v for v in selectors if v in content]
+
+        params: List[Tuple[str, str, str]] = []
+        for var in sorted(set(used)):
+            selector = selectors[var]
+            value = (
+                build_data.resolve_variable_value(var, selector)
+                if build_data is not None
+                else selector
+            )
+            params.append((var, selector, value))
         out.append((rule_id, params))
     return out
 
@@ -97,26 +134,26 @@ def generate_profile_policy(
     product: str,
     full_name: str,
     resolved: ResolvedProfile,
-    catalog_id: str,
-    catalog_url: Optional[str],
-    framework: Framework,
+    catalog_refs: List[Dict[str, Any]],
     rules_with_params: List[ProfileRuleEntry],
-    version: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build a Gemara Policy dict for one resolved profile.
 
     policy id = ``<product>-<profile>-policy`` (hyphenated); assessment-plans are
     the profile's effective rules; parameters are the profile's variable choices.
 
-    ``version`` labels the catalog mapping-reference. Callers should pass the
-    referenced catalog's ``metadata.version`` so the Policy never advertises a
-    different benchmark version than the catalog it imports (the resolved
-    profile's own ``metadata.version`` can lag a rebuilt control file). When
-    ``None``, fall back to the resolved profile's version.
+    ``catalog_refs`` is the ordered list of catalogs the Policy imports, each a
+    dict with ``id``, ``title``, ``version`` and ``url``. A profile may need more
+    than one: a benchmark built from several control files (BSI), or one that
+    selects rules outside its control file (OSPP) and is supplemented by the
+    shared per-product rules catalog. Every assessment-plan's ``requirement-id``
+    must be covered by one of these catalogs for complyctl to resolve it.
+
+    Each ref's ``version`` should be the referenced catalog's ``metadata.version``
+    so the Policy never advertises a different benchmark version than the catalog
+    it imports.
     """
     policy_id = f"{sanitize_id(product)}-{sanitize_id(resolved.name)}-policy"
-    if version is None:
-        version = resolved.version or framework.version_label
 
     assessment_plans: List[Dict[str, Any]] = []
     for rule_id, params in rules_with_params:
@@ -133,19 +170,25 @@ def generate_profile_policy(
                 {
                     "id": var,
                     "label": _humanize_var_name(var),
-                    "description": f"Profile '{resolved.name}' sets {var} to {val!r}.",
-                    "accepted-values": [val],
+                    "description": (
+                        f"Profile '{resolved.name}' sets {var} to '{value}'"
+                        + (f" (selector '{selector}')." if selector != value else ".")
+                    ),
+                    "accepted-values": [value],
                 }
-                for var, val in params
+                for var, selector, value in params
             ]
         assessment_plans.append(plan)
 
-    mapping_ref = {
-        "id": catalog_id,
-        "title": f"{framework.short_name} Control Catalog for {product_display(product)}",
-        "version": version,
-        "url": catalog_url or "https://github.com/ComplianceAsCode/content",
-    }
+    mapping_references = [
+        {
+            "id": ref["id"],
+            "title": ref["title"],
+            "version": ref.get("version") or "",
+            "url": ref.get("url") or "https://github.com/ComplianceAsCode/content",
+        }
+        for ref in catalog_refs
+    ]
 
     return {
         "title": resolved.title,
@@ -161,14 +204,14 @@ def generate_profile_policy(
             ),
             "author": dict(COMPLIANCEASCODE_AUTHOR),
             "date": _now_iso(),
-            "mapping-references": [mapping_ref],
+            "mapping-references": mapping_references,
         },
         "contacts": {
             "responsible": [{"name": "System Administrator"}],
             "accountable": [{"name": "Security Team"}],
         },
         "scope": {"in": {"technologies": [full_name]}},
-        "imports": {"catalogs": [{"reference-id": catalog_id}]},
+        "imports": {"catalogs": [{"reference-id": ref["id"]} for ref in catalog_refs]},
         "adherence": {
             "evaluation-methods": [
                 {

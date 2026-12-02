@@ -56,12 +56,12 @@ from gemara.frameworks import (
     framework_for_control_file,
     get_framework,
     known_frameworks,
-    product_display,
 )
 from gemara.guidance import (
     GemaraGuidanceCatalogBuilder,
     GenericGuidanceCatalogBuilder,
 )
+from gemara.builddata import BuildData
 from gemara.mapping import GemaraMappingBuilder
 from gemara.policy import product_full_name
 from gemara.profiles import (
@@ -558,19 +558,128 @@ def export_product(
 # profiles mode — translate every shipped profile into a Gemara Policy
 # ---------------------------------------------------------------------------
 
-def build_framework_catalog(product, repo_root, stem, validate):
-    """Build a ControlCatalog from a control file. Returns (catalog, framework) or None."""
+def ensure_rule_variable_mapping(product: str, build_dir: Path, repo_root: Path) -> None:
+    """Generate build/<product>/rule_variable_mapping.json if it is absent.
+
+    A ``--datastream`` build does not emit this file, but the profile export
+    needs it to pair variables through each rule's actual check dependencies
+    (OVAL/templates), not raw rule.yml text. Build it from the already-present
+    built OVAL. Best-effort: on failure the pairing falls back to text matching.
+    """
+    out = build_dir / product / "rule_variable_mapping.json"
+    if out.exists():
+        return
+    script_dir = repo_root / "build-scripts"
+    try:
+        sys.path.insert(0, str(script_dir))
+        import extract_rule_variable_mapping as ervm  # noqa: E402
+    except Exception as exc:
+        sys.stderr.write(
+            f"  [WARN] cannot load rule-variable mapping extractor: {exc}\n"
+        )
+        return
+    try:
+        mapping, _errors = ervm.build_rule_variable_mapping(product, build_dir)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(mapping, indent=2, sort_keys=True), encoding="utf-8")
+    except Exception as exc:
+        sys.stderr.write(
+            f"  [WARN] could not build rule-variable mapping for {product}: {exc}\n"
+        )
+
+
+def catalog_requirement_ids(catalog: Dict[str, Any]) -> set:
+    """Collect every assessment-requirement id a catalog provides."""
+    ids: set = set()
+    for control in catalog.get("controls", []):
+        for req in control.get("assessment-requirements", []):
+            rid = req.get("id")
+            if rid:
+                ids.add(rid)
+    return ids
+
+
+def profile_control_stems(
+    product: str, repo_root: Path, build_dir: Path, resolved
+) -> List[str]:
+    """Control-file stems backing a profile, following its ``extends`` chain.
+
+    The build flattens ``extends`` into the resolved profile, so a profile that
+    extends another (``cui_enhanced`` extends ``cui``) only records its own
+    directly-selected control file (``nist_800_172``), not the inherited one
+    (``nist_800_171``) whose rules it still carries. Walk the source ``extends``
+    chain and union each ancestor's resolved ``policies`` so every contributing
+    control catalog is imported, not just supplemented by the generic fallback.
+    """
+    stems: List[str] = list(resolved.policies)
+    seen = {resolved.name}
+    name = resolved.name
+    while True:
+        src = repo_root / "products" / product / "profiles" / f"{name}.profile"
+        if not src.exists():
+            break
+        try:
+            raw = ssg.yaml.open_raw(str(src))
+        except Exception:
+            # Unreadable source profile: stop walking; the stems gathered so far
+            # (plus the generic fallback) still cover the selection.
+            break
+        parent = raw.get("extends") if isinstance(raw, dict) else None
+        if not parent or parent in seen:
+            break
+        seen.add(parent)
+        parent_resolved_path = build_dir / product / "profiles" / f"{parent}.profile"
+        if parent_resolved_path.exists():
+            try:
+                parent_resolved = read_resolved_profile(parent_resolved_path)
+                stems.extend(parent_resolved.policies)
+            except Exception:
+                # Parent's resolved profile unreadable: skip its catalogs; any
+                # rule left uncovered is picked up by the shared rules catalog.
+                pass
+        name = parent
+    # de-dup, preserve order
+    return list(dict.fromkeys(stems))
+
+
+def build_framework_catalog(product, repo_root, build_data, stem, validate):
+    """Build a ControlCatalog for a control-file stem.
+
+    Returns ``(catalog, framework, requirement_ids)`` or ``None`` when no control
+    file resolves. The controls are loaded from the *compiled* control JSON
+    (``build/<product>/controls/<stem>.json``) when present, because it has
+    cross-policy references resolved (e.g. CUI 800-171/172 pull rules through
+    references that ``ssg.controls.Policy`` on the source YAML leaves unresolved).
+    Framework/version metadata still come from the source control YAML.
+    """
     try:
         control_file = resolve_control_file(product, repo_root, [stem])
     except FileNotFoundError:
-        return None
+        control_file = None
+
     try:
-        policy = load_policy(product, repo_root, control_file)
-        raw = ssg.yaml.open_raw(str(control_file))
-        reference_type = raw.get("reference_type", "") if isinstance(raw, dict) else ""
-        title = raw.get("title", "") if isinstance(raw, dict) else ""
-        version = read_control_version(control_file)
+        if control_file is not None:
+            raw = ssg.yaml.open_raw(str(control_file))
+            reference_type = raw.get("reference_type", "") if isinstance(raw, dict) else ""
+            title = raw.get("title", "") if isinstance(raw, dict) else ""
+            version = read_control_version(control_file)
+        else:
+            reference_type = title = ""
+            version = None
+
         framework = framework_for_control_file(stem, product, reference_type, title)
+
+        compiled = build_data.compiled_control_file(stem)
+        if compiled is not None:
+            policy = ssg.controls.Policy(str(compiled), env_yaml=None)
+            policy.load()
+        elif control_file is not None:
+            # No compiled controls (no build): source YAML; cross-policy
+            # references will not be resolved.
+            policy = load_policy(product, repo_root, control_file)
+        else:
+            return None
+
         catalog = GemaraCatalogBuilder(
             product, policy, framework=framework, version=version
         ).build()
@@ -580,21 +689,10 @@ def build_framework_catalog(product, repo_root, stem, validate):
                 sys.stderr.write(f"  [WARN] catalog {stem} validation:\n")
                 for e in errs:
                     sys.stderr.write(f"    - {e}\n")
-        return catalog, framework
+        return catalog, framework, catalog_requirement_ids(catalog)
     except Exception as exc:  # control file unparseable -> caller falls back to generic
         sys.stderr.write(f"  [WARN] could not build catalog for {stem}: {exc}\n")
         return None
-
-
-def all_rule_ids_from_datastream(product: str, repo_root: Path) -> List[str]:
-    """Extract the product's rule universe from the built data stream (if present)."""
-    import re
-    ds = repo_root / "build" / f"ssg-{product}-ds.xml"
-    if not ds.exists():
-        return []
-    text = ds.read_text(encoding="utf-8", errors="ignore")
-    ids = re.findall(r'id="xccdf_org\.ssgproject\.content_rule_([^"]+)"', text)
-    return list(dict.fromkeys(ids))
 
 
 def export_profiles_for_product(
@@ -621,14 +719,48 @@ def export_profiles_for_product(
     for d in (catalogs_dir, policies_dir, bundles_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    catalog_cache: Dict[str, Any] = {}   # control-file stem -> (catalog, framework) | None
-    written_catalogs: set = set()
-    all_rules_catalog = None
-    stats = {"profiles": 0, "catalogs": 0, "skipped": 0}
+    build_data = BuildData(product, build_dir)
+    ensure_rule_variable_mapping(product, build_dir, repo_root)
 
+    # Parse every candidate profile up front: the shared fallback catalog must be
+    # built from the full rule universe (data stream, or the union of all
+    # profiles when no data stream exists), not from whichever frameworkless
+    # profile happens to come first.
+    resolved_profiles: List[Any] = []
     for prof_path in sorted(prof_dir.glob("*.profile")):
         resolved = read_resolved_profile(prof_path)
-        if resolved.name in skip:
+        resolved_profiles.append((resolved, resolved.name in skip))
+
+    catalog_cache: Dict[str, Any] = {}   # stem -> (catalog, framework, req_ids) | None
+    written_catalogs: set = set()
+    shared_rules_catalog: Optional[Dict[str, Any]] = None
+    stats = {"profiles": 0, "catalogs": 0, "skipped": 0}
+
+    def get_shared_rules_catalog() -> Dict[str, Any]:
+        nonlocal shared_rules_catalog
+        if shared_rules_catalog is None:
+            rule_ids = build_data.rule_universe(r for r, _ in resolved_profiles)
+            shared_rules_catalog = AllRulesCatalogBuilder(product, rule_ids).build()
+        return shared_rules_catalog
+
+    def write_catalog_once(catalog: Dict[str, Any]) -> None:
+        cid = catalog["metadata"]["id"]
+        if cid not in written_catalogs:
+            write_yaml(catalog, catalogs_dir / f"{cid}-catalog.yaml")
+            written_catalogs.add(cid)
+            stats["catalogs"] += 1
+
+    def ref_for(catalog: Dict[str, Any]) -> Dict[str, Any]:
+        cid = catalog["metadata"]["id"]
+        return {
+            "id": cid,
+            "title": catalog.get("title") or cid,
+            "version": catalog["metadata"].get("version") or "",
+            "url": f"file://../catalogs/{cid}-catalog.yaml",
+        }
+
+    for resolved, is_skipped in resolved_profiles:
+        if is_skipped:
             stats["skipped"] += 1
             continue
         if profiles_want and resolved.name not in profiles_want:
@@ -637,44 +769,53 @@ def export_profiles_for_product(
             stats["skipped"] += 1
             continue
 
-        # --- choose catalog -------------------------------------------------
-        catalog = framework = catalog_id = None
-        stem = resolved.policies[0] if resolved.policies else None
-        if stem:
+        # --- choose catalog(s) ---------------------------------------------
+        # Import every control file the profile is built from, not just the
+        # first: BSI spans two control files, and a profile that extends another
+        # (cui_enhanced -> cui) inherits the parent's control file too.
+        catalogs: List[Dict[str, Any]] = []
+        covered: set = set()
+        stems = profile_control_stems(product, repo_root, build_dir, resolved)
+        for stem in stems:
             if stem not in catalog_cache:
-                catalog_cache[stem] = build_framework_catalog(product, repo_root, stem, validate)
-            if catalog_cache[stem]:
-                catalog, framework = catalog_cache[stem]
-                catalog_id = catalog["metadata"]["id"]
+                catalog_cache[stem] = build_framework_catalog(
+                    product, repo_root, build_data, stem, validate
+                )
+            entry = catalog_cache[stem]
+            if entry:
+                catalog, _framework, req_ids = entry
+                catalogs.append(catalog)
+                covered |= req_ids
 
-        if catalog is None:
-            if all_rules_catalog is None:
-                rule_ids = all_rule_ids_from_datastream(product, repo_root) or resolved.rules
-                all_rules_catalog = AllRulesCatalogBuilder(product, rule_ids).build()
-            catalog = all_rules_catalog
-            catalog_id = catalog["metadata"]["id"]
-            framework = Framework(
-                key=sanitize_id(product) + "-rules", reference_type="rule",
-                short_name=f"{product_display(product)} Rules",
-                long_name=f"{product_display(product)} Rules",
-            )
+        # Any selected rule not covered by a framework catalog — a frameworkless
+        # profile, or a profile that adds rules outside its control file (e.g.
+        # OSPP) — is supplemented by the shared per-product rules catalog.
+        uncovered = [r for r in resolved.rules if r not in covered]
+        if uncovered:
+            catalogs.append(get_shared_rules_catalog())
 
-        if catalog_id not in written_catalogs:
-            write_yaml(catalog, catalogs_dir / f"{catalog_id}-catalog.yaml")
-            written_catalogs.add(catalog_id)
-            stats["catalogs"] += 1
+        if not catalogs:  # defensive: no control file and no rules universe
+            catalogs.append(get_shared_rules_catalog())
 
-        # --- build + write policy -------------------------------------------
-        # Label the mapping-reference with the *catalog's* version, not the
-        # resolved profile's, so the Policy and the catalog it imports never
-        # disagree (a rebuilt control file can be newer than the resolved
-        # profile's metadata.version).
-        rules_with_params = pair_vars_to_rules(resolved.rules, resolved.variables)
+        # De-duplicate catalogs by id, preserving order, then write them.
+        seen_ids: set = set()
+        unique_catalogs: List[Dict[str, Any]] = []
+        for catalog in catalogs:
+            cid = catalog["metadata"]["id"]
+            if cid not in seen_ids:
+                seen_ids.add(cid)
+                unique_catalogs.append(catalog)
+        for catalog in unique_catalogs:
+            write_catalog_once(catalog)
+
+        catalog_refs = [ref_for(c) for c in unique_catalogs]
+
+        # --- build + write policy ------------------------------------------
+        rules_with_params = pair_vars_to_rules(
+            resolved.rules, resolved.variables, build_data=build_data
+        )
         policy = generate_profile_policy(
-            product, full_name, resolved, catalog_id,
-            catalog_url=f"file://../catalogs/{catalog_id}-catalog.yaml",
-            framework=framework, rules_with_params=rules_with_params,
-            version=catalog["metadata"].get("version"),
+            product, full_name, resolved, catalog_refs, rules_with_params
         )
         if validate:
             errs = validate_policy(policy)
@@ -687,7 +828,8 @@ def export_profiles_for_product(
         write_yaml(policy, policies_dir / f"{bundle_stem}-policy.yaml")
         write_yaml(
             {"layers": [
-                f"governance/catalogs/{catalog_id}-catalog.yaml",
+                *[f"governance/catalogs/{c['metadata']['id']}-catalog.yaml"
+                  for c in unique_catalogs],
                 f"governance/policies/{bundle_stem}-policy.yaml",
             ]},
             bundles_dir / f"{bundle_stem}.yaml",
@@ -695,8 +837,10 @@ def export_profiles_for_product(
         stats["profiles"] += 1
         if verbose:
             n_params = sum(1 for _, p in rules_with_params if p)
-            print(f"    {resolved.name:22} -> catalog={catalog_id:24} "
-                  f"rules={len(resolved.rules)} params_on={n_params}")
+            cat_ids = ",".join(c["metadata"]["id"] for c in unique_catalogs)
+            print(f"    {resolved.name:22} -> catalogs={cat_ids} "
+                  f"rules={len(resolved.rules)} uncovered={len(uncovered)} "
+                  f"params_on={n_params}")
 
     return stats
 
