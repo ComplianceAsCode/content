@@ -2942,7 +2942,7 @@ fi
 [[ -s "${dconf_profile_path}" ]] || echo > "${dconf_profile_path}"
 chmod 0644 "${dconf_profile_path}"
 
-if ! grep -Pzq "(?s)^\s*user-db:user.*\n\s*system-db:{{{ database }}}" "${dconf_profile_path}"; then
+if ! grep -Pzq "(?sm)^\s*user-db:user.*\n\s*system-db:{{{ database }}}" "${dconf_profile_path}"; then
 {{%- if 'ubuntu' in product or 'debian' in product %}}
     # Add the system database after an existing user-db line instead of repeating it
     if grep -q '^\s*user-db:user\s*$' "${dconf_profile_path}"; then
