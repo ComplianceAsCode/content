@@ -21,9 +21,10 @@
   check_mode: false
 {{% endif %}}
 
-- name: "Set ownership to root of system executables"
+- name: "{{{ rule_title }}} - Set Ownership to Root of System Executables"
   ansible.builtin.file:
     path: "{{ item }}"
-    owner: "root"
-  with_items: "{{ no_root_system_executables.stdout_lines }}"
+    owner: root
+    follow: false
+  loop: "{{ no_root_system_executables.stdout_lines }}"
   when: no_root_system_executables.stdout_lines | length > 0

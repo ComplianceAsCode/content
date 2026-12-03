@@ -27,4 +27,5 @@
   ansible.builtin.file:
     path: '{{ item }}'
     mode: a+t
+    follow: false
   loop: '{{ world_writable_dirs }}'
