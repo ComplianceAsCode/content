@@ -9,10 +9,16 @@
     {{% if product in ["ol9", "ol10", "rhel9", "rhel10", "sle15", "sle16", "slmicro6"] %}}
     {{{ oval_metadata("Ensure 'StopIdleSessionSec' is configured with desired value in section 'Login' in {{{ logind_conf_file }}} or {{{ logind_conf_dropin }}}", rule_title=rule_title) }}}
     <criteria comment="logind is configured correctly and configuration file exists" operator="OR">
-      <criterion comment="Check the StopIdleSessionSec in {{{ logind_conf_dropin }}}" test_ref="test_logind_session_timeout_drop_in"/>
       <criteria comment="logind is configured correctly and configuration file exists" operator="AND">
+        <criterion comment="Check the StopIdleSessionSec in {{{ logind_conf_dropin }}}" test_ref="test_logind_session_timeout_drop_in"/>
+      </criteria>
+      <criteria comment="logind is configured correctly and configuration file {{{ logind_conf_file }}} exists" operator="AND">
         <criterion comment="Check the StopIdleSessionSec in {{{ logind_conf_file }}}" test_ref="test_logind_session_timeout"/>
-        <criterion comment="test if configuration file {{{ logind_conf_file }}} exists for logind_session_timeout" test_ref="test_logind_session_timeout_config_file_exists"/>    </criteria>
+        <criterion comment="test if configuration file {{{ logind_conf_file }}} exists for logind_session_timeout"
+            test_ref="test_logind_session_timeout_config_file_exists"/>
+        <criterion comment="Check the StopIdleSessionSec in {{{ logind_conf_dropin }}} is not configured"
+            test_ref="test_logind_session_timeout_not_in_drop_in" negate="true"/>
+      </criteria>
     </criteria>
     {{% else %}}
     {{{ oval_metadata("Ensure 'StopIdleSessionSec' is configured with desired value in section 'Login' in {{{ logind_conf_file }}}", rule_title=rule_title) }}}
@@ -25,13 +31,19 @@
 
 
   <ind:textfilecontent54_test check="all" check_existence="all_exist"
+    comment="check StopIdleSessionSec is set in {{{ logind_conf_dropin }}} *.conf files"
+    id="test_logind_session_timeout_not_in_drop_in" version="1">
+    <ind:object object_ref="obj_logind_session_timeout_drop_in"/>
+  </ind:textfilecontent54_test>
+
+  <ind:textfilecontent54_test check="all" check_existence="all_exist"
   comment="tests the value of StopIdleSessionSec setting in the {{{ logind_conf_dropin }}} file"
   id="test_logind_session_timeout_drop_in" version="1">
     <ind:object object_ref="obj_logind_session_timeout_drop_in"/>
     <ind:state state_ref="state_logind_session_timeout"/>
   </ind:textfilecontent54_test>
   <ind:textfilecontent54_object id="obj_logind_session_timeout_drop_in" version="1">
-    <ind:path>{{{ logind_conf_file }}}</ind:path>
+    <ind:path>{{{ logind_conf_dropin }}}</ind:path>
     <ind:filename operation="pattern match">^.*\.conf$</ind:filename>
     <ind:pattern operation="pattern match">^\s*\[Login\].*(?:\n\s*[^[\s].*)*\n^\s*StopIdleSessionSec[ \t]*=[ \t]*(.+?)[ \t]*(?:$|#)</ind:pattern>
     <ind:instance operation="greater than or equal" datatype="int">1</ind:instance>
