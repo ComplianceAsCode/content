@@ -7,7 +7,12 @@
 LOGIND_CONF_DROPIN_FILE="/etc/systemd/logind.conf.d/oscap-idle-sessions.conf"
 mkdir -p /etc/systemd/logind.conf.d/
 # make sure the drop-in configuration is removed if it exists
-sed -i '/^.*StopIdleSessionSec.*$/d' "/etc/systemd/logind.conf.d/*"
+for config_file in /etc/systemd/logind.conf.d/*.conf
+do
+    [[ -f "$config_file" ]] || continue
+    sed -i '/^.*StopIdleSessionSec.*$/d' "$config_file"
+done
 {{% endif %}}
 LOGIND_CONF_FILE="/etc/systemd/logind.conf"
-
+# clean up
+sed -i '/^.*StopIdleSessionSec.*$/d' "$LOGIND_CONF_FILE"
