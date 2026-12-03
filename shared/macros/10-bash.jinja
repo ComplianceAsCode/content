@@ -1864,9 +1864,9 @@ def _descriptor_open_flags(_access_flags, _target_type):
     return _flags
 
 
-def _open_descriptor(_path, _flags, _symlink_policy):
+def _open_descriptor(_path, _flags, _symlink_policy, _creation_mode=0o600):
     try:
-        return os.open(_path, _flags, 0o600)
+        return os.open(_path, _flags, _creation_mode)
     except OSError as _error:
         if _error.errno == errno.ELOOP:
             if _symlink_policy == "skip":
@@ -1890,52 +1890,87 @@ def _validate_descriptor_target(_fd, _target_type):
 
 
 {{#
-    Write literal contents and set their final mode through one descriptor.
-    The descriptor is validated before it is truncated.
+    Write literal contents through one descriptor, optionally setting the final
+    mode. The descriptor is validated before it is truncated.
+
+    With a nonempty regex, replace matching lines with contents once, at the
+    first match, or append contents if no line matches. Preserve unmatched
+    lines byte-for-byte. For idempotence, the regex should match the
+    replacement as well as the entries being replaced. An omitted or empty
+    regex replaces the whole file. Reading and writing use the same descriptor;
+    this is an in-place rewrite, not an atomic replacement.
 
 :param path: Quoted shell expression for a regular file
 :type path: str
-:param mode: Final octal mode
-:type mode: str
-:param contents: Literal file contents
+:param mode: Final octal mode, or None to preserve mode/use umask for new files
+:type mode: str or None
+:param contents: Literal file contents or replacement entry
 :type contents: str
+:param regex: Optional Python bytes regex searched in each line
+:type regex: str or None
 #}}
-{{%- macro bash_file_descriptor_write_operation(path, mode, contents) -%}}
+{{%- macro bash_file_descriptor_write_operation(path, mode, contents, regex=None) -%}}
+{{% set regex_arg = regex if regex is not none else '' %}}
 printf '%s\n' {{{ contents | quote }}} | "$__REMEDIATE_PYTHON" -c '
 {{{ bash_file_descriptor_python_helpers() }}}
+import re
 
-_mode = int(sys.argv[1], 8)
+_mode_arg = sys.argv[1]
+_mode = None if _mode_arg == "None" else int(_mode_arg, 8)
 _path = sys.argv[2]
 _contents = getattr(sys.stdin, "buffer", sys.stdin).read()
+_pattern = sys.argv[3]
 
-_flags = _descriptor_open_flags(os.O_WRONLY | os.O_CREAT, "file")
-_fd = _open_descriptor(_path, _flags, "fail")
+_regex = None
+if _pattern:
+    _pattern = os.fsencode(_pattern)
+    _regex = re.compile(_pattern)
+
+_access_flags = os.O_WRONLY if _regex is None else os.O_RDWR
+_flags = _descriptor_open_flags(_access_flags | os.O_CREAT, "file")
+_creation_mode = 0o600 if _mode is not None else 0o666
+_fd = _open_descriptor(_path, _flags, "fail", _creation_mode)
 if _fd is _OPEN_FAILED:
     sys.exit(1)
 
 try:
     _validate_descriptor_target(_fd, "file")
 
-    # O_TRUNC at open would truncate the path before the descriptor is checked.
-    os.ftruncate(_fd, 0)
-    _offset = 0
-    while _offset < len(_contents):
-        try:
-            _written = os.write(_fd, _contents[_offset:])
-        except OSError as _error:
-            if _error.errno == errno.EINTR:
-                continue
-            raise
-        _offset += _written
+    _file_mode = "r+b" if _regex is not None else "wb"
+    _file = os.fdopen(_fd, _file_mode)
+    _fd = None
+    with _file:
+        if _regex is not None:
+            _original = _file.read()
+            _updated = []
+            _matched = False
+            for _line in _original.splitlines(True):
+                _line_match = _regex.search(_line)
+                if _line_match and not _matched:
+                    _updated.append(_contents)
+                    _matched = True
+                elif not _line_match:
+                    _updated.append(_line)
+            if not _matched:
+                if _original and not _original.endswith(b"\n"):
+                    _updated.append(b"\n")
+                _updated.append(_contents)
+            _contents = b"".join(_updated)
+            _file.seek(0)
 
-    os.fchmod(_fd, _mode)
+        _file.write(_contents)
+        _file.flush()
+        _file.truncate()
+        if _mode is not None:
+            os.fchmod(_file.fileno(), _mode)
 except Exception as _error:
     sys.stderr.write("Unable to safely update descriptor target %s: %s\n" % (
         _path, _error))
     sys.exit(1)
 finally:
-    os.close(_fd)
-' "{{{ mode }}}" {{{ path }}}
+    if _fd is not None:
+        os.close(_fd)
+' "{{{ mode }}}" {{{ path }}} {{{ regex_arg | quote }}}
 {{%- endmacro -%}}
 
 
