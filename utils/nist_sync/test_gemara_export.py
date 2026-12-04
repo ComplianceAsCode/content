@@ -38,6 +38,7 @@ _REPO_ROOT = _SCRIPT_DIR.parent.parent
 _YAML = YAML()
 
 sys.path.insert(0, str(_SCRIPT_DIR))
+from gemara.catalog import is_placeholder_requirement  # noqa: E402
 from gemara.policy import extract_rules_from_catalog, generate_policy  # noqa: E402
 from gemara.schema import validate_policy  # noqa: E402
 from gemara.yaml_output import configure_yaml  # noqa: E402
@@ -222,43 +223,36 @@ def test_accuracy_vs_source(
     for m in mapping.get("mappings", []):
         mapping_by_source.setdefault(m["source"], []).append(m)
 
-    # Spot-check all controls that have rules in source
-    rule_mismatch = []
-    missing_controls = []
+    # Requirement ids are unique across the whole catalog (complyctl rejects a
+    # bundle that declares the same requirement id twice), so a rule mapped to
+    # several controls is owned by the first one. Compare the catalog-wide set of
+    # emitted rules against the source set rather than per-control.
+    missing_controls = [
+        c.id for c in policy.controls if c.id not in catalog_by_id
+    ]
 
-    for src_ctrl in policy.controls:
-        cid = src_ctrl.id
-        if cid not in catalog_by_id:
-            missing_controls.append(cid)
-            continue
-
-        out_ctrl = catalog_by_id[cid]
-
-        # Collect expected pure rule IDs from source (excluding variable assignments)
-        src_rules = {r for r in (src_ctrl.rules or []) if "=" not in r}
-
-        # Collect rule IDs from assessment-requirements in catalog output.
-        # Exclude variable-assignment requirements (text starts with "Variable '")
-        # and placeholder requirements (id is "no-automated-check")
-        out_req_rules = set()
+    src_all_rules = {
+        r for c in policy.controls for r in (c.rules or []) if "=" not in r
+    }
+    out_all_rules = set()
+    for out_ctrl in catalog.get("controls", []):
         for req in out_ctrl.get("assessment-requirements", []):
-            req_text = req.get("text", "")
-            if req_text.startswith("Variable '"):
-                continue
             req_id = req["id"]
-            if req_id == "no-automated-check":
+            if req.get("text", "").startswith("Variable '"):
                 continue
-            out_req_rules.add(req_id)
+            if is_placeholder_requirement(req_id):
+                continue
+            out_all_rules.add(req_id)
 
-        missing_from_output = src_rules - out_req_rules
-        extra_in_output = out_req_rules - src_rules
-        if missing_from_output or extra_in_output:
-            rule_mismatch.append(
-                f"{cid}: missing={sorted(missing_from_output)[:3]} extra={sorted(extra_in_output)[:3]}"
-            )
+    missing_from_output = src_all_rules - out_all_rules
+    extra_in_output = out_all_rules - src_all_rules
 
     result.check(not missing_controls, "all source controls present in output", f"missing: {missing_controls[:5]}")
-    result.check(not rule_mismatch, "all source rules present in output assessment-requirements", f"mismatches (first 3): {rule_mismatch[:3]}")
+    result.check(
+        not (missing_from_output or extra_in_output),
+        "all source rules present in output assessment-requirements",
+        f"missing={sorted(missing_from_output)[:5]} extra={sorted(extra_in_output)[:5]}",
+    )
 
     # Spot-check ac-2.5 if it exists (known automated control with specific rules)
     ac25_src = next((c for c in policy.controls if c.id == "ac-2.5"), None)
@@ -269,10 +263,12 @@ def test_accuracy_vs_source(
                 req["id"]
                 for req in ac25_out.get("assessment-requirements", [])
                 if not req.get("text", "").startswith("Variable '")
-                and req["id"] != "no-automated-check"
+                and not is_placeholder_requirement(req["id"])
             }
+            # The rules may be owned by another control in the catalog (ids are
+            # unique per catalog), so accept either here or anywhere in it.
             expected = {"accounts_tmout", "no_invalid_shell_accounts_unlocked"}
-            found = expected & req_rule_ids
+            found = expected & (req_rule_ids | out_all_rules)
             result.check(
                 found == expected,
                 f"ac-2.5 has expected rules: {sorted(found)}",
