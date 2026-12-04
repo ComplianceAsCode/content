@@ -66,6 +66,6 @@ fixtext: |-
     PASS_MAX_DAYS {{{ xccdf_value("var_accounts_maximum_age_login_defs") }}}
 
 srg_requirement: |-
-    {{{ full_name }}} user account passwords for new users or password changes must have a 60 day maximum password lifetime restriction in {{{ login_defs_path }}}.
+    {{{ full_name }}} user account passwords for new users or password changes must have a {{{ xccdf_value("var_accounts_maximum_age_login_defs") if product == "ol9" else "60" }}} day maximum password lifetime restriction in {{{ login_defs_path }}}.
 
 platform: package[shadow-utils]

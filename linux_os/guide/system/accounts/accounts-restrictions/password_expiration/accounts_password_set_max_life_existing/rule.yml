@@ -45,12 +45,12 @@ ocil_clause: 'any results are returned that are not associated with a system acc
 ocil: |-
     Check whether the maximum time period for existing passwords is restricted to {{{ xccdf_value("var_accounts_maximum_age_login_defs") }}} days with the following commands:
 
-    $ sudo awk -F: '$5 &gt; 60 {print $1 " " $5}' /etc/shadow
+    $ sudo awk -F: '$5 &gt; {{{ xccdf_value("var_accounts_maximum_age_login_defs") if product == "ol9" else "60" }}} {print $1 " " $5}' /etc/shadow
 
     $ sudo awk -F: '$5 &lt;= 0 {print $1 " " $5}' /etc/shadow
 
 fixtext: |-
-    Configure non-compliant accounts to enforce a 60-day maximum password lifetime restriction.
+    Configure non-compliant accounts to enforce a {{{ xccdf_value("var_accounts_maximum_age_login_defs") if product == "ol9" else "60" }}}-day maximum password lifetime restriction.
     {{% if 'sle' in product or 'slmicro' in product %}}
     <pre>$ sudo passwd -x {{{ xccdf_value("var_accounts_maximum_age_login_defs") }}} <i>USER</i></pre>
     {{% else %}}
@@ -58,4 +58,4 @@ fixtext: |-
     {{% endif %}}
 
 srg_requirement: |-
-    {{{ full_name }}} user account passwords must have a 60-day maximum password lifetime restriction.
+    {{{ full_name }}} user account passwords must have a {{{ xccdf_value("var_accounts_maximum_age_login_defs") if product == "ol9" else "60" }}}-day maximum password lifetime restriction.
