@@ -72,7 +72,7 @@ references:
 ocil_clause: 'it does not produce any output'
 
 ocil: |-
-    {{% if product == "rhel10" %}}
+    {{% if product in ["ol9", "rhel10"] %}}
     Check that the GRUB2 password is set in <tt>/boot/grub2/user.cfg</tt> with the following command:
     <pre>$ sudo grep '^[\s]*GRUB2_PASSWORD=grub\.pbkdf2\.sha512.*$' /boot/grub2/user.cfg</pre>
     {{% else %}}

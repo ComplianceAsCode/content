@@ -1,5 +1,5 @@
 #!/bin/bash
-# platform = Red Hat Enterprise Linux 9
+# platform = Red Hat Enterprise Linux 9, Oracle Linux 9
 
 . $SHARED/grub2.sh
 
