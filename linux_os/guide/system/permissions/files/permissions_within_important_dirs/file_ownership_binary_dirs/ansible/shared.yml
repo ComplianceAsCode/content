@@ -3,23 +3,21 @@
 # strategy = restrict
 # complexity = medium
 # disruption = medium
-{{% if "ubuntu" in product %}}
-- name: "{{{ rule_title }}} - Read List of System Executables Without System-Account Ownership"
+{{%- if "ubuntu" in product %}}
+{{%- set find_arguments = "! -uid -" ~ uid_min %}}
+{{%- set ownership_label = "System-Account" %}}
+{{%- else %}}
+{{%- set find_arguments = "/usr/libexec ! -user root" %}}
+{{%- set ownership_label = "Root" %}}
+{{%- endif %}}
+
+- name: "{{{ rule_title }}} - Read List of System Executables Without {{{ ownership_label }}} Ownership"
   ansible.builtin.command:
-    cmd: find /bin/ /usr/bin/ /usr/local/bin/ /sbin/ /usr/sbin/ /usr/local/sbin/ ! -uid -{{{ uid_min }}}
+    cmd: find /bin/ /usr/bin/ /usr/local/bin/ /sbin/ /usr/sbin/ /usr/local/sbin/ {{{ find_arguments }}}
   register: no_root_system_executables
   changed_when: false
   failed_when: false
   check_mode: false
-{{% else %}}
-- name: "{{{ rule_title }}} - Read List of System Executables Without Root Ownership"
-  ansible.builtin.command:
-    cmd: find /bin/ /usr/bin/ /usr/local/bin/ /sbin/ /usr/sbin/ /usr/local/sbin/ /usr/libexec ! -user root
-  register: no_root_system_executables
-  changed_when: false
-  failed_when: false
-  check_mode: false
-{{% endif %}}
 
 - name: "Set ownership to root of system executables"
   ansible.builtin.file:
