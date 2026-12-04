@@ -1,7 +1,7 @@
 # platform = multi_platform_all
 
 
-{{% if "rhel" in families %}}
+{{% if "rhel" in families or product == "ol9" %}}
 mkdir -p /etc/systemd/system.conf.d
 cat << EOF > /etc/systemd/system.conf.d/55-CtrlAltDel-BurstAction.conf
 [Manager]
