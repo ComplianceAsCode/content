@@ -4,8 +4,12 @@
 {{%- set sng_skip = '(?>"(?:[^"\\\\]|\\\\.)*+"|\'[^\']*+\'|#[^\\n]*+)(*SKIP)(*FAIL)' -%}}
 {{#- One token inside a source block: a string, a comment, a word or other characters except braces. -#}}
 {{%- set sng_token = '(?>"(?:[^"\\\\]|\\\\.)*+"|\'[^\']*+\'|#[^\\n]*+|[^"\'#{}\\w.-]++|[\\w.-]++)' -%}}
+{{#- Whitespace or a comment, which can appear between the parts of a statement. -#}}
+{{%- set sng_ws = '(?:\\s|#[^\\n]*+)*+' -%}}
 {{#- A source driver that receives messages from the network. -#}}
-{{%- set sng_net_driver = '(?&lt;![\\w.-])(?:network|syslog|tcp6?|udp6?)(?![\\w.-])\\s*\\(' -%}}
+{{%- set sng_net_driver = '(?&lt;![\\w.-])(?:network|syslog|tcp6?|udp6?)(?![\\w.-])' ~ sng_ws ~ '\\(' -%}}
+{{#- A source name without quotes, or in double or single quotes. -#}}
+{{%- set sng_source_name = '(?:"(?:[^"\\\\]|\\\\.)*+"|\'[^\']*+\'|[\\w.-]++)' -%}}
 <def-group>
   <definition class="compliance" id="{{{ rule_id }}}" version="2">
     {{{ oval_metadata("syslog-ng should not accept remote messages unless acting as a log server", rule_title=rule_title) }}}
@@ -25,7 +29,7 @@
        name inside a string or a comment is not matched. -->
   <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_source" version="1">
     <ind:filepath operation="pattern match">{{{ sng_conf_files }}}</ind:filepath>
-    <ind:pattern operation="pattern match">{{{ sng_skip }}}|(?&lt;![\w.-])source\s+([\w.-]+)\s*\{(?>(?!{{{ sng_net_driver }}}){{{ sng_token }}})*+{{{ sng_net_driver }}}</ind:pattern>
+    <ind:pattern operation="pattern match">{{{ sng_skip }}}|(?&lt;![\w.-])source(?![\w.-]){{{ sng_ws }}}{{{ sng_source_name }}}{{{ sng_ws }}}\{(?>(?!{{{ sng_net_driver }}}){{{ sng_token }}})*+{{{ sng_net_driver }}}</ind:pattern>
     <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
   </ind:textfilecontent54_object>
 </def-group>

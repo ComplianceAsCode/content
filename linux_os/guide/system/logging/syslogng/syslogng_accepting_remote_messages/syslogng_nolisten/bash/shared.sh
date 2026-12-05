@@ -58,7 +58,12 @@ END {
             if (depth == 0) next_is_source = (w == "source") || (next_is_source && w != "")
             if (depth == src && w ~ /^(network|syslog|tcp|tcp6|udp|udp6)$/) {
                 k = j
-                while (k <= n && substr(s, k, 1) ~ /[ \t\n]/) k++
+                while (k <= n) {
+                    d = substr(s, k, 1)
+                    if (d ~ /[ \t\n]/) k++
+                    else if (d == "#") k = skip_comment(k) + 1
+                    else break
+                }
                 if (substr(s, k, 1) == "(" && (e = closing_paren(k)) > 0) {
                     k = e + 1
                     while (k <= n && substr(s, k, 1) ~ /[ \t]/) k++
