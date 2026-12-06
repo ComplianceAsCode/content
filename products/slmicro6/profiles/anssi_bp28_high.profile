@@ -86,4 +86,14 @@ selections:
     - '!package_ypbind_removed'
     - '!package_ypserv_removed'
     - '!sebool_secure_mode_insmod'
-    - '!timer_dnf-automatic_enabled'
+    - '!timer_dnf-automatic_enabled
+    # Drop ipsec related rules as those are irrelevant for the slmicro 6.1
+    - '!directory_groupowner_etc_ipsecd'
+    - '!directory_owner_etc_ipsecd'
+    - '!directory_permissions_etc_ipsecd'
+    - '!file_groupowner_etc_ipsec_conf'
+    - '!file_groupowner_etc_ipsec_secrets'
+    - '!file_owner_etc_ipsec_conf'
+    - '!file_owner_etc_ipsec_secrets'
+    - '!file_permissions_etc_ipsec_conf'
+    - '!file_permissions_etc_ipsec_secrets'
