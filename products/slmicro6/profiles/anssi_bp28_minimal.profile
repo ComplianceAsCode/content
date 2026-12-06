@@ -86,3 +86,8 @@ selections:
     - '!package_ypserv_removed'
     - '!sebool_secure_mode_insmod'
     - '!timer_dnf-automatic_enabled'
+    # The bellow package related rules, are irrelevant for slmicro6 platform
+    - '!package_kea_removed'
+    - '!package_talk-server_removed'
+    - '!package_talk_removed'
+    - '!package_xinetd_removed'

@@ -96,3 +96,8 @@ selections:
     - '!file_owner_etc_ipsec_secrets'
     - '!file_permissions_etc_ipsec_conf'
     - '!file_permissions_etc_ipsec_secrets'
+    # The bellow package related rules, are irrelevant for slmicro6 platform
+    - '!package_kea_removed'
+    - '!package_talk-server_removed'
+    - '!package_talk_removed'
+    - '!package_xinetd_removed'
