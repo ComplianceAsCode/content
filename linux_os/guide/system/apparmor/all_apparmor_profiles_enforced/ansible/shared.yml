@@ -14,8 +14,28 @@
 - name: {{{ rule_title }}} - Ensure all AppArmor Profiles are reloaded
   ansible.builtin.command: apparmor_parser -q -r /etc/apparmor.d/
 
+{{% if 'debian' in product %}}
+- name: {{{ rule_title }}} - Ensure all AppArmor Profiles are enforcing, except the apparmor package's unconfined placeholders
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      apparmor_placeholders=$(dpkg-query -L apparmor 2>/dev/null | grep -E '^/etc/apparmor\.d/[^/]+$' || true)
+      for profile in /etc/apparmor.d/*; do
+          [ -f "$profile" ] || continue
+          if printf '%s\n' "$apparmor_placeholders" | grep -qxF "$profile" \
+              && grep -qE '^[[:space:]]*profile[[:space:]].*flags=\(unconfined\)' "$profile"; then
+              mkdir -p /etc/apparmor.d/disable
+              ln -sf "$profile" "/etc/apparmor.d/disable/$(basename "$profile")"
+              apparmor_parser -R "$profile" >/dev/null 2>&1 || true
+          else
+              aa-enforce "$profile"
+          fi
+      done
+    executable: /bin/bash
+{{% else %}}
 - name:  {{{ rule_title }}} - Ensure all AppArmor Profiles are enforcing
   ansible.builtin.command: aa-enforce /etc/apparmor.d/*
+{{% endif %}}
 
 - name: {{{ rule_title }}} - Collect unconfined processes
   ansible.builtin.command: aa-unconfined
