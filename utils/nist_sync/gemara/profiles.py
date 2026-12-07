@@ -17,6 +17,7 @@ Catalog selection:
 """
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -38,6 +39,19 @@ def _now_iso() -> str:
 def sanitize_id(name: str) -> str:
     """Kubernetes-style id: lowercase, underscores -> hyphens."""
     return name.replace("_", "-").lower()
+
+
+def _mentions_name(content: str, name: str) -> bool:
+    """True if ``name`` occurs in ``content`` as a whole identifier.
+
+    Plain substring matching would treat ``var_password_hashing_algorithm`` as
+    present in ``var_password_hashing_algorithm_pam`` and attach the wrong
+    variable to a rule. Variable names are ``[A-Za-z0-9_]``, so look for the name
+    not flanked by identifier characters.
+    """
+    return re.search(
+        rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", content
+    ) is not None
 
 
 class ResolvedProfile:
@@ -120,7 +134,9 @@ def pair_vars_to_rules(
             text_idx = _rule_content_index()
         content = text_idx.get(rule_id, "")
         if content:
-            used |= {v for v in selectors if v in content}
+            # Match whole variable names only: "var_password_hashing_algorithm"
+            # must not match inside "var_password_hashing_algorithm_pam".
+            used |= {v for v in selectors if _mentions_name(content, v)}
 
         params: List[Tuple[str, str, str]] = []
         for var in sorted(used):

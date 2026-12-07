@@ -8,7 +8,7 @@ builder defaults to NIST 800-53, preserving the original output byte-for-byte.
 
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import ssg.controls
 
@@ -147,49 +147,82 @@ class GemaraCatalogBuilder:
         # applicability must be non-empty: fall back to all baselines
         return deduped if deduped else [f"{self.product}-{b}" for b in self._all_baselines]
 
-    def _assessment_requirements(
-        self, control: ssg.controls.Control, seen: set
-    ) -> List[Dict[str, Any]]:
-        """Convert control.rules to Gemara assessment requirements.
-
-        Requirement ids must be unique across the whole catalog — complyctl
-        rejects a bundle in which a requirement id is declared more than once
-        (including within one catalog: a rule mapped to several controls would
-        otherwise repeat).  ``seen`` is the catalog-wide set of ids already
-        emitted; the first control that references a rule owns it, later
-        controls skip it.  Controls left with no requirement get a unique
-        placeholder so the non-empty constraint still holds.
-        """
-        applicability = self._applicability_for(control)
-        reqs = []
-        deduped = False
-
+    def _requirement_entries(
+        self, control: ssg.controls.Control
+    ) -> List[Tuple[str, str]]:
+        """Return (requirement_id, text) pairs for a control's rules."""
+        entries: List[Tuple[str, str]] = []
         for rule_entry in (control.rules or []):
             if _is_variable_assignment(rule_entry):
                 var_name, var_value = rule_entry.split("=", 1)
-                req_id = var_name
-                req_text = f"Variable '{var_name}' is set to '{var_value}'"
+                entries.append((var_name, f"Variable '{var_name}' is set to '{var_value}'"))
             else:
-                req_id = rule_entry
-                req_text = f"Rule '{rule_entry}' MUST be verified"
+                entries.append((rule_entry, f"Rule '{rule_entry}' MUST be verified"))
+        return entries
 
-            if req_id in seen:
-                deduped = True
+    def _plan_requirement_ownership(
+        self,
+    ) -> Tuple[Dict[str, int], Dict[str, List[str]], List[List[Tuple[str, str]]]]:
+        """Assign each requirement id to one control and union its applicability.
+
+        Requirement ids must be unique per catalog (complyctl rejects a bundle
+        that declares one twice), but a rule can legitimately be referenced by
+        several controls — e.g. one in the low baseline and one in moderate. The
+        requirement is emitted once, under the first control that references it,
+        with the *union* of every referencing control's applicability so that
+        baseline filtering still sees it in both low and moderate.
+        """
+        owner: Dict[str, int] = {}
+        applicability: Dict[str, List[str]] = {}
+        per_control: List[List[Tuple[str, str]]] = []
+        for idx, ctrl in enumerate(self.policy.controls):
+            entries = self._requirement_entries(ctrl)
+            per_control.append(entries)
+            ctrl_app = self._applicability_for(ctrl)
+            for req_id, _text in entries:
+                if req_id not in owner:
+                    owner[req_id] = idx
+                    applicability[req_id] = []
+                for app in ctrl_app:
+                    if app not in applicability[req_id]:
+                        applicability[req_id].append(app)
+        return owner, applicability, per_control
+
+    def _requirements_for(
+        self,
+        idx: int,
+        control: ssg.controls.Control,
+        owner: Dict[str, int],
+        applicability: Dict[str, List[str]],
+        per_control: List[List[Tuple[str, str]]],
+    ) -> List[Dict[str, Any]]:
+        """Build a control's assessment-requirements from the ownership plan."""
+        reqs: List[Dict[str, Any]] = []
+        seen_here: set = set()
+        for req_id, text in per_control[idx]:
+            if req_id in seen_here:
                 continue
-            seen.add(req_id)
-
+            seen_here.add(req_id)
+            if owner[req_id] != idx:
+                continue  # owned by another control; ids are unique per catalog
             reqs.append({
                 "id": req_id,
                 "state": "Active",
-                "text": req_text,
-                "applicability": applicability,
+                "text": text,
+                "applicability": applicability[req_id],
             })
 
         if not reqs:
             cac_status = control.status if control.status else "pending"
-            if deduped:
-                # Requirements exist but are owned by another control in this
-                # catalog; ids are unique per catalog, so reference them there.
+            if per_control[idx]:
+                # Requirements exist but are owned by another control; keep the
+                # unioned applicability so the placeholder is not flagged as
+                # inapplicable wherever the rules do apply.
+                app: List[str] = []
+                for req_id, _text in per_control[idx]:
+                    for a in applicability[req_id]:
+                        if a not in app:
+                            app.append(a)
                 reqs.append({
                     "id": f"{control.id}-shared-requirements",
                     "state": "Active",
@@ -198,7 +231,7 @@ class GemaraCatalogBuilder:
                         "another control in this catalog (requirement ids are "
                         "unique per catalog)."
                     ),
-                    "applicability": applicability,
+                    "applicability": app or self._applicability_for(control),
                 })
             else:
                 reqs.append({
@@ -208,12 +241,13 @@ class GemaraCatalogBuilder:
                         f"This control has no automated checks. "
                         f"ComplianceAsCode status: {cac_status}. Manual assessment required."
                     ),
-                    "applicability": applicability,
+                    "applicability": self._applicability_for(control),
                 })
-
         return reqs
 
-    def _build_control(self, control: ssg.controls.Control, seen: set) -> Dict[str, Any]:
+    def _build_control(
+        self, control: ssg.controls.Control, requirements: List[Dict[str, Any]]
+    ) -> Dict[str, Any]:
         group = self.framework.group_for(control.id)
         cac_status = control.status if control.status else "pending"
         # Gemara requires non-empty title/objective strings; some control files
@@ -224,15 +258,21 @@ class GemaraCatalogBuilder:
             "title": title,
             "objective": self._objective(control) or title,
             "group": group,
-            "assessment-requirements": self._assessment_requirements(control, seen),
+            "assessment-requirements": requirements,
             # #Lifecycle: "Active" | "Draft" | "Deprecated" | "Retired"
             "state": map_state(cac_status),
         }
 
     def build(self) -> Dict[str, Any]:
         """Return a complete ControlCatalog dict ready for serialization."""
-        seen: set = set()
-        controls = [self._build_control(ctrl, seen) for ctrl in self.policy.controls]
+        owner, applicability, per_control = self._plan_requirement_ownership()
+        controls = [
+            self._build_control(
+                ctrl,
+                self._requirements_for(i, ctrl, owner, applicability, per_control),
+            )
+            for i, ctrl in enumerate(self.policy.controls)
+        ]
         return {
             "metadata": self._metadata(),
             "title": self.policy.title,
@@ -248,13 +288,17 @@ class GemaraCatalogBuilder:
         scoped to a single ``groups`` entry.  Groups with no controls are
         omitted.
         """
-        # Bucket controls by their resolved group id. A single `seen` set is
-        # shared across groups so requirement ids stay unique across the split
-        # catalogs (complyctl rejects duplicates if they are bundled together).
-        seen: set = set()
+        # Bucket controls by their resolved group id. Ownership is planned once
+        # across all controls so requirement ids stay unique across the split
+        # catalogs (complyctl rejects duplicates if they are bundled together),
+        # with applicability unioned across every referencing control.
+        owner, applicability, per_control = self._plan_requirement_ownership()
         buckets: Dict[str, List[Dict[str, Any]]] = {}
-        for ctrl in self.policy.controls:
-            built = self._build_control(ctrl, seen)
+        for i, ctrl in enumerate(self.policy.controls):
+            built = self._build_control(
+                ctrl,
+                self._requirements_for(i, ctrl, owner, applicability, per_control),
+            )
             buckets.setdefault(built["group"], []).append(built)
 
         by_group: Dict[str, Dict[str, Any]] = {}
