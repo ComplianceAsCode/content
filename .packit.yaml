@@ -37,13 +37,15 @@ jobs:
    identifier: mock
    targets:
    - fedora-all-x86_64
-   actions:
+   actions: &production_spec_actions
      get-current-version:
       - bash utils/version.sh
      post-upstream-clone:
        - bash -c "cp tests/scap-security-guide_fedora.spec.in scap-security-guide.spec"
-       # There can only be one spec file or copr gets mad. So we do a quick change out to
-       # a production-like spec file for the mock build.
+       # There can only be one spec file in the repo or copr gets mad.
+       # Switch to a Fedora-like (production spec) for some tasks.
+       # Use the production spec for Contest builds and downstream proposals;
+       # keep the repo-root spec for ordinary testing builds.
 
 - &contest-oscap
   job: tests
@@ -106,5 +108,6 @@ jobs:
 
 - job: propose_downstream
   trigger: release
+  actions: *production_spec_actions
   dist_git_branches:
     - fedora-all
