@@ -33,6 +33,28 @@ def _to_str(value: Any) -> str:
     return str(value)
 
 
+def mentions_name(content: str, name: str) -> bool:
+    """True if ``name`` occurs in ``content`` as a whole identifier.
+
+    Plain substring matching treats ``var_password_hashing_algorithm`` as present
+    in ``var_password_hashing_algorithm_pam``. Variable names are
+    ``[A-Za-z0-9_]``, so require the name not be flanked by identifier chars.
+    """
+    return re.search(
+        rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", content
+    ) is not None
+
+
+# Rule-level override entries look like "rule_id.role=unscored" or
+# "rule_id.severity=info". They are neither rules nor variables.
+_RULE_ATTRIBUTE_RE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_]+\s*=")
+
+
+def is_rule_attribute_assignment(entry: str) -> bool:
+    """True for rule-level overrides (``rule.role=unscored``, ``.severity=info``)."""
+    return bool(_RULE_ATTRIBUTE_RE.match(entry))
+
+
 class BuildData:
     """Lazy, per-product access to the build directory."""
 

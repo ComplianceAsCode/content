@@ -714,13 +714,14 @@ def merge_catalogs(
     complyctl rejects a bundle that declares the same requirement id twice
     (within a catalog or across the catalogs it imports). A profile built from
     more than one control file, or that selects rules outside its control file,
-    therefore imports a single merged catalog: controls are concatenated,
-    duplicate control ids and requirement ids are kept once (first source wins),
-    and uncovered rules are added as standalone controls.
+    therefore imports a single merged catalog: controls with the same id are
+    merged, duplicate requirement ids are kept once (first source wins) with
+    their applicability unioned, and uncovered rules are added as standalone
+    controls.
     """
-    seen_ctrl: set = set()
     seen_req: set = set()
     kept_by_req: Dict[str, Dict[str, Any]] = {}
+    merged_by_ctrl: Dict[str, Dict[str, Any]] = {}
     controls: List[Dict[str, Any]] = []
     groups: List[Dict[str, Any]] = []
     group_ids: set = set()
@@ -737,11 +738,15 @@ def merge_catalogs(
                 app_ids.add(app["id"])
                 app_groups.append(app)
         for ctrl in catalog.get("controls", []):
-            if ctrl["id"] in seen_ctrl:
-                continue
-            seen_ctrl.add(ctrl["id"])
+            # A control id shared by two sources keeps ONE control; their
+            # requirements are merged (not the whole second control dropped).
+            target = merged_by_ctrl.get(ctrl["id"])
+            if target is None:
+                target = dict(ctrl)
+                target["assessment-requirements"] = []
+                merged_by_ctrl[ctrl["id"]] = target
+                controls.append(target)
             original = ctrl.get("assessment-requirements", [])
-            kept = []
             for req in original:
                 rid = req.get("id")
                 if not rid:
@@ -759,8 +764,11 @@ def merge_catalogs(
                 clone["applicability"] = list(req.get("applicability", []))
                 kept_by_req[rid] = clone
                 seen_req.add(rid)
-                kept.append(clone)
-            if not kept:
+                target["assessment-requirements"].append(clone)
+
+            # A control left with no requirement of its own needs a unique
+            # placeholder so the non-empty constraint holds.
+            if not target["assessment-requirements"]:
                 applicability = (
                     original[0].get("applicability") if original else None
                 ) or [f"{product}-all"]
@@ -771,15 +779,12 @@ def merge_catalogs(
                     if original
                     else "This control has no automated checks. Manual assessment required."
                 )
-                kept = [{
+                target["assessment-requirements"].append({
                     "id": f"{ctrl['id']}-{suffix}",
                     "state": "Active",
                     "text": text,
                     "applicability": applicability,
-                }]
-            merged_ctrl = dict(ctrl)
-            merged_ctrl["assessment-requirements"] = kept
-            controls.append(merged_ctrl)
+                })
 
     if extra_rules:
         if "rules" not in group_ids:
@@ -916,6 +921,10 @@ def export_profiles_for_product(
         if resolved.scanner_type or not resolved.rules:  # CEL / empty
             stats["skipped"] += 1
             continue
+        if resolved.hidden:
+            # Not shipped in the data stream; scanning it would fail.
+            stats["skipped"] += 1
+            continue
 
         # --- choose catalog(s) ---------------------------------------------
         # Collect every framework catalog the profile is built from (BSI spans
@@ -944,7 +953,16 @@ def export_profiles_for_product(
         # sources or has uncovered rules — one per-profile *merged* catalog with
         # the requirement ids deduplicated (first source wins).
         if not source_catalogs:
-            unique_catalogs = [get_shared_rules_catalog()]
+            # Frameworkless profile: back it with the shared rules catalog, but
+            # supplement any rule the catalog does not contain (e.g. a partial
+            # data stream) so no plan is left unresolved.
+            shared = get_shared_rules_catalog()
+            shared_ids = catalog_requirement_ids(shared)
+            shared_missing = [r for r in resolved.rules if r not in shared_ids]
+            unique_catalogs = (
+                [merge_catalogs(product, resolved, [shared], shared_missing)]
+                if shared_missing else [shared]
+            )
         elif len(source_catalogs) == 1 and not uncovered:
             unique_catalogs = list(source_catalogs)
         else:

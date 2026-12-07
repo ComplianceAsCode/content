@@ -17,11 +17,11 @@ Catalog selection:
 """
 
 import json
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .builddata import is_rule_attribute_assignment, mentions_name
 from .frameworks import COMPLIANCEASCODE_AUTHOR, product_display
 from .policy import _humanize_var_name, _rule_content_index  # reuse pairing helpers
 from .schema import GEMARA_VERSION
@@ -41,19 +41,6 @@ def sanitize_id(name: str) -> str:
     return name.replace("_", "-").lower()
 
 
-def _mentions_name(content: str, name: str) -> bool:
-    """True if ``name`` occurs in ``content`` as a whole identifier.
-
-    Plain substring matching would treat ``var_password_hashing_algorithm`` as
-    present in ``var_password_hashing_algorithm_pam`` and attach the wrong
-    variable to a rule. Variable names are ``[A-Za-z0-9_]``, so look for the name
-    not flanked by identifier characters.
-    """
-    return re.search(
-        rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", content
-    ) is not None
-
-
 class ResolvedProfile:
     """A parsed resolved profile (build/<product>/profiles/<name>.profile)."""
 
@@ -68,12 +55,17 @@ class ResolvedProfile:
         self.version: str = str(meta.get("version") or "")
         rules: List[str] = []
         variables: List[Tuple[str, str]] = []
+        overrides: List[str] = []
         for sel in data.get("selections") or []:
             if not isinstance(sel, str):
                 continue
             if sel.startswith("!"):
                 continue  # already-applied unselect (defensive)
-            if "=" in sel:
+            if is_rule_attribute_assignment(sel):
+                # Rule-level override (e.g. "audit_access_success.role=unscored"),
+                # not a rule and not a variable.
+                overrides.append(sel)
+            elif "=" in sel:
                 k, v = sel.split("=", 1)
                 variables.append((k, v))
             else:
@@ -81,6 +73,7 @@ class ResolvedProfile:
         # de-dup, preserve order
         self.rules: List[str] = list(dict.fromkeys(rules))
         self.variables: List[Tuple[str, str]] = variables
+        self.overrides: List[str] = overrides
 
 
 def read_resolved_profile(path: Path) -> ResolvedProfile:
@@ -136,7 +129,7 @@ def pair_vars_to_rules(
         if content:
             # Match whole variable names only: "var_password_hashing_algorithm"
             # must not match inside "var_password_hashing_algorithm_pam".
-            used |= {v for v in selectors if _mentions_name(content, v)}
+            used |= {v for v in selectors if mentions_name(content, v)}
 
         params: List[Tuple[str, str, str]] = []
         for var in sorted(used):

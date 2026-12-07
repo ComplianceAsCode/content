@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import ssg.controls
 
+from .builddata import is_rule_attribute_assignment
 from .frameworks import NIST_FAMILIES, Framework, NistFramework
 from .schema import GEMARA_VERSION
 from .status_map import map_state
@@ -153,6 +154,10 @@ class GemaraCatalogBuilder:
         """Return (requirement_id, text) pairs for a control's rules."""
         entries: List[Tuple[str, str]] = []
         for rule_entry in (control.rules or []):
+            if is_rule_attribute_assignment(rule_entry):
+                # Rule-level override (e.g. "rule.role=unscored"), not a
+                # requirement.
+                continue
             if _is_variable_assignment(rule_entry):
                 var_name, var_value = rule_entry.split("=", 1)
                 entries.append((var_name, f"Variable '{var_name}' is set to '{var_value}'"))

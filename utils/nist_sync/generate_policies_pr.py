@@ -49,6 +49,7 @@ _SCRIPT_DIR = Path(__file__).parent
 _REPO_ROOT = _SCRIPT_DIR.parent.parent
 
 sys.path.insert(0, str(_SCRIPT_DIR))
+from gemara.builddata import BuildData  # noqa: E402
 from gemara.frameworks import Framework, get_framework, known_frameworks  # noqa: E402
 from gemara.policy import extract_rules_from_catalog, generate_policy  # noqa: E402
 from gemara.schema import validate_policy  # noqa: E402
@@ -82,6 +83,7 @@ def stage_product(
     output_dir: Path,
     framework: Framework,
     has_shared_guidance: bool,
+    build_data: Optional[BuildData] = None,
 ) -> bool:
     """Stage one product's artifacts into complytime-policies layout.
 
@@ -103,7 +105,9 @@ def stage_product(
     catalog = load_yaml(catalog_path)
     catalog_id = catalog["metadata"]["id"]
     version = catalog["metadata"].get("version") or None
-    rules_with_controls = extract_rules_from_catalog(catalog, product=product)
+    rules_with_controls = extract_rules_from_catalog(
+        catalog, product=product, build_data=build_data
+    )
 
     print(f"\n  [{product.upper()}] {len(rules_with_controls)} rules extracted from catalog")
 
@@ -329,6 +333,13 @@ def parse_args() -> argparse.Namespace:
         help="Directory containing gemara export output (default: build/gemara)",
     )
     parser.add_argument(
+        "--build-dir",
+        type=Path,
+        default=_REPO_ROOT / "build",
+        help="Build directory with values/ and rule_variable_mapping.json, used to "
+             "resolve variable selectors to values (default: build)",
+    )
+    parser.add_argument(
         "--output-dir",
         type=Path,
         default=Path("/tmp/policies-staging"),
@@ -380,7 +391,10 @@ def main() -> None:
 
     all_ok = True
     for product in products:
-        ok = stage_product(product, gemara_dir, output_dir, framework, has_guidance)
+        ok = stage_product(
+            product, gemara_dir, output_dir, framework, has_guidance,
+            build_data=BuildData(product, args.build_dir),
+        )
         if not ok:
             all_ok = False
 

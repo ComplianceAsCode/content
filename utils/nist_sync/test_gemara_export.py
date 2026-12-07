@@ -38,6 +38,7 @@ _REPO_ROOT = _SCRIPT_DIR.parent.parent
 _YAML = YAML()
 
 sys.path.insert(0, str(_SCRIPT_DIR))
+from gemara.builddata import is_rule_attribute_assignment  # noqa: E402
 from gemara.catalog import is_placeholder_requirement  # noqa: E402
 from gemara.policy import extract_rules_from_catalog, generate_policy  # noqa: E402
 from gemara.schema import validate_policy  # noqa: E402
@@ -252,6 +253,18 @@ def test_accuracy_vs_source(
         not (missing_from_output or extra_in_output),
         "all source rules present in output assessment-requirements",
         f"missing={sorted(missing_from_output)[:5]} extra={sorted(extra_in_output)[:5]}",
+    )
+
+    dotted = sorted(
+        req["id"]
+        for out_ctrl in catalog.get("controls", [])
+        for req in out_ctrl.get("assessment-requirements", [])
+        if is_rule_attribute_assignment(req["id"])
+    )
+    result.check(
+        not dotted,
+        "dotted rule-level overrides (rule.role=...) are not emitted as requirements",
+        f"offenders: {dotted[:5]}",
     )
 
     # A rule referenced by controls at several baselines (e.g. low and moderate)
@@ -617,6 +630,7 @@ def test_policy_parameters_from_variables(result: TestResult) -> None:
     )
 
     policy = generate_policy("rhel9", "nist-800-53-rev5-rhel9", rules)
+
     errors = validate_policy(policy)
     result.check(not errors, "Policy with parameters passes validate_policy()", f"errors: {errors}")
 
@@ -638,6 +652,72 @@ def test_policy_parameters_from_variables(result: TestResult) -> None:
         "parameters" not in plans_by_id.get("service_auditd_enabled", {}),
         "unrelated assessment-plan has no parameters key",
         f"unexpected parameters key: {plans_by_id.get('service_auditd_enabled')}",
+    )
+
+
+def test_control_file_values_and_overrides(result: TestResult) -> None:
+    """Control-file mode must resolve values, match whole names, skip overrides.
+
+    Uses the real build (values/ and rule_variable_mapping.json) so a selector
+    like ``1`` becomes ``-1`` exactly as the OpenSCAP provider needs.
+    """
+    from gemara.builddata import BuildData  # local import keeps the file's import block unchanged
+
+    build_data = BuildData("rhel9", _REPO_ROOT / "build")
+    if not build_data.variable_definitions():
+        print("  [SKIP] build/rhel9/values not found — build first")
+        return
+
+    catalog = {
+        "controls": [{
+            "id": "ac-7",
+            "state": "Active",
+            "assessment-requirements": [
+                {"id": "accounts_password_pam_ucredit",
+                 "text": "Rule 'accounts_password_pam_ucredit' MUST be verified",
+                 "applicability": ["rhel9-low"]},
+                {"id": "accounts_tmout",
+                 "text": "Rule 'accounts_tmout' MUST be verified",
+                 "applicability": ["rhel9-low"]},
+                {"id": "set_password_hashing_algorithm_passwordauth",
+                 "text": "Rule 'set_password_hashing_algorithm_passwordauth' MUST be verified",
+                 "applicability": ["rhel9-low"]},
+                {"id": "var_password_pam_ucredit",
+                 "text": "Variable 'var_password_pam_ucredit' is set to '1'",
+                 "applicability": ["rhel9-low"]},
+                {"id": "var_accounts_tmout",
+                 "text": "Variable 'var_accounts_tmout' is set to '10_min'",
+                 "applicability": ["rhel9-low"]},
+                # rule-level overrides: must never become plans
+                {"id": "audit_access_success.role=unscored",
+                 "text": "Rule 'audit_access_success.role=unscored' MUST be verified",
+                 "applicability": ["rhel9-low"]},
+            ],
+        }],
+    }
+    rules = extract_rules_from_catalog(catalog, product="rhel9", build_data=build_data)
+    by_id = {r[0]: dict(r[2]) for r in rules}
+
+    result.check(
+        by_id.get("accounts_password_pam_ucredit", {}).get("var_password_pam_ucredit") == "-1",
+        "selector 1 resolved to XCCDF value -1",
+        f"got {by_id.get('accounts_password_pam_ucredit')}",
+    )
+    result.check(
+        by_id.get("accounts_tmout", {}).get("var_accounts_tmout") == "600",
+        "selector 10_min resolved to 600",
+        f"got {by_id.get('accounts_tmout')}",
+    )
+    result.check(
+        "var_password_hashing_algorithm"
+        not in by_id.get("set_password_hashing_algorithm_passwordauth", {}),
+        "short var name not matched inside var_..._pam",
+        f"got {by_id.get('set_password_hashing_algorithm_passwordauth')}",
+    )
+    result.check(
+        not any(is_rule_attribute_assignment(rid) for rid in by_id),
+        "dotted rule-level overrides are not emitted as rules",
+        f"offenders: {[rid for rid in by_id if is_rule_attribute_assignment(rid)]}",
     )
 
 
@@ -741,6 +821,7 @@ def main() -> None:
     test_yaml_serialization(validation_result)
     test_validate_policy_catches_errors(validation_result)
     test_policy_parameters_from_variables(validation_result)
+    test_control_file_values_and_overrides(validation_result)
     all_passed += len(validation_result.passed)
     all_failed += len(validation_result.failed)
 

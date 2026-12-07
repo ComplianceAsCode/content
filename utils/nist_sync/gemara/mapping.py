@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 
 import ssg.controls
 
+from .builddata import is_rule_attribute_assignment
 from .frameworks import Framework, NistFramework, product_display
 from .schema import GEMARA_VERSION
 from .status_map import (
@@ -111,6 +112,9 @@ class GemaraMappingBuilder:
 
             for rule_entry in (control.rules or []):
                 if _is_variable_assignment(rule_entry):
+                    continue
+                if is_rule_attribute_assignment(rule_entry):
+                    # Rule-level override (e.g. "rule.role=unscored"), not a rule.
                     continue
 
                 mapping_id = f"{control.id}--{rule_entry}"
