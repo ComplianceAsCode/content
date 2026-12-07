@@ -1,0 +1,24 @@
+documentation_complete: true
+
+title: 'Remove the inetutils-ftp Package'
+
+description: |-
+    The <tt>inetutils-ftp</tt> package contains the FTP client from the GNU
+    inetutils suite, which allows a user to transfer files to and from a remote
+    network site.
+    {{{ describe_package_remove(package="inetutils-ftp") }}}
+
+rationale: |-
+    FTP does not protect the confidentiality of data or authentication
+    credentials. It is recommended SFTP be used if file transfer is required.
+    Unless there is a need to use FTP, it is recommended that the package be
+    removed to reduce the potential attack surface.
+
+severity: low
+
+ocil: '{{{ describe_package_remove(package="inetutils-ftp") }}}'
+
+template:
+    name: package_removed
+    vars:
+        pkgname: inetutils-ftp

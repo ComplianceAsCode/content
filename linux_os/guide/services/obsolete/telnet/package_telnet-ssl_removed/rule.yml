@@ -1,0 +1,23 @@
+documentation_complete: true
+
+title: 'Remove the telnet-ssl Client'
+
+description: |-
+    The <tt>telnet-ssl</tt> package contains a telnet client with SSL/TLS
+    support, which allows users to start connections to other systems via the
+    telnet protocol.
+    {{{ describe_package_remove(package="telnet-ssl") }}}
+
+rationale: |-
+    The <tt>telnet</tt> protocol is insecure. The <tt>ssh</tt> package
+    provides an encrypted session and stronger security and is included in
+    {{{ full_name }}}.
+
+severity: low
+
+ocil: '{{{ describe_package_remove(package="telnet-ssl") }}}'
+
+template:
+    name: package_removed
+    vars:
+        pkgname: telnet-ssl
