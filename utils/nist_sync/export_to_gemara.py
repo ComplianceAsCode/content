@@ -413,6 +413,7 @@ def export_product(
     oscal_catalog: Optional[Dict[str, Any]],
     output_dir: Path,
     include_mapping: bool,
+    include_guidance: bool,
     validate: bool,
     gemara_schema: Optional[Path],
     verbose: bool,
@@ -479,8 +480,8 @@ def export_product(
         _write_xccdf_profile(product, repo_root, verbose)
 
     # Non-NIST frameworks have no OSCAL guidance source, so synthesize a
-    # per-product GuidanceCatalog from the control file.
-    if framework.reference_type != "nist":
+    # per-product GuidanceCatalog from the control file (unless --no-guidance).
+    if include_guidance and framework.reference_type != "nist":
         guidance_id = f"{framework.key}-{product}-guidance"
         guidance = GenericGuidanceCatalogBuilder(
             policy, framework, guidance_id=guidance_id, version=version
@@ -719,6 +720,7 @@ def merge_catalogs(
     """
     seen_ctrl: set = set()
     seen_req: set = set()
+    kept_by_req: Dict[str, Dict[str, Any]] = {}
     controls: List[Dict[str, Any]] = []
     groups: List[Dict[str, Any]] = []
     group_ids: set = set()
@@ -742,10 +744,22 @@ def merge_catalogs(
             kept = []
             for req in original:
                 rid = req.get("id")
-                if not rid or rid in seen_req:
+                if not rid:
                     continue
+                if rid in kept_by_req:
+                    # Same requirement declared by another source: keep one
+                    # definition but union applicability so baseline filtering
+                    # (e.g. a rule shared by low and moderate) still sees it.
+                    existing = kept_by_req[rid]
+                    for app in req.get("applicability", []):
+                        if app not in existing["applicability"]:
+                            existing["applicability"].append(app)
+                    continue
+                clone = dict(req)
+                clone["applicability"] = list(req.get("applicability", []))
+                kept_by_req[rid] = clone
                 seen_req.add(rid)
-                kept.append(req)
+                kept.append(clone)
             if not kept:
                 applicability = (
                     original[0].get("applicability") if original else None
@@ -804,7 +818,9 @@ def merge_catalogs(
     primary = catalogs[0]["metadata"]
     source_ids = ", ".join(c["metadata"]["id"] for c in catalogs)
     metadata = {
-        "id": f"{sanitize_id(product)}-{sanitize_id(resolved.name)}-catalog",
+        # File is written as "<id>-catalog.yaml"; keep the id free of a
+        # "-catalog" suffix so it becomes "<product>-<profile>-catalog.yaml".
+        "id": f"{sanitize_id(product)}-{sanitize_id(resolved.name)}",
         "type": "ControlCatalog",
         "gemara-version": GEMARA_VERSION,
         "description": (
@@ -1097,6 +1113,7 @@ def main() -> None:
                 oscal_catalog,
                 output_dir,
                 include_mapping,
+                include_guidance,
                 args.validate,
                 gemara_schema,
                 args.verbose,

@@ -51,6 +51,18 @@ EXPECTED_PARAMS = {
     },
 }
 
+# (rule, variable) that must NOT be paired: a shorter variable name must not be
+# matched inside a longer one (var_password_hashing_algorithm vs
+# ..._pam) when pairing by rule.yml text.
+UNEXPECTED_PARAMS = {
+    "rhel9": {
+        "cui_enhanced": (
+            ("set_password_hashing_algorithm_passwordauth", "var_password_hashing_algorithm"),
+            ("set_password_hashing_algorithm_libuserconf", "var_password_hashing_algorithm"),
+        ),
+    },
+}
+
 
 class Result:
     def __init__(self):
@@ -174,6 +186,13 @@ def test_profile(product: str, profile_name: str, expect_var, unselected_rule, r
         got = rule_params.get(var, {}).get("accepted-values")
         r.check(got == [expected_value],
                 f"{rule} captures {var}={expected_value!r} (got {got!r})")
+
+    for rule, var in UNEXPECTED_PARAMS.get(product, {}).get(profile_name, ()):
+        rule_vars = {
+            p["id"] for p in plans_by_rule.get(rule, {}).get("parameters", [])
+        }
+        r.check(var not in rule_vars,
+                f"{rule} does not capture {var} (whole-name match, not a substring)")
 
     mismatches = []
     for var, prm in params_by_var.items():

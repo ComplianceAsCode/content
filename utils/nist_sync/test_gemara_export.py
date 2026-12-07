@@ -254,6 +254,34 @@ def test_accuracy_vs_source(
         f"missing={sorted(missing_from_output)[:5]} extra={sorted(extra_in_output)[:5]}",
     )
 
+    # A rule referenced by controls at several baselines (e.g. low and moderate)
+    # is emitted once for id uniqueness, but must keep *every* baseline in its
+    # applicability or baseline filtering would drop it from one of them.
+    all_baselines = [lv.id for lv in policy.levels] or ["all"]
+    src_levels = {}
+    for ctrl in policy.controls:
+        levels = list(ctrl.levels or [])
+        app = ([f"{product}-{lv}" for lv in levels] if levels
+               else [f"{product}-{b}" for b in all_baselines])
+        for entry in ctrl.rules or []:
+            if "=" in entry:
+                continue
+            src_levels.setdefault(entry, set()).update(app)
+    out_app = {}
+    for out_ctrl in catalog.get("controls", []):
+        for req in out_ctrl.get("assessment-requirements", []):
+            out_app.setdefault(req["id"], set()).update(req.get("applicability", []))
+    missing_app = {
+        rid: sorted(levels - out_app.get(rid, set()))
+        for rid, levels in src_levels.items()
+        if len(levels) > 1 and not levels <= out_app.get(rid, set())
+    }
+    result.check(
+        not missing_app,
+        "rules shared across baselines keep every baseline",
+        f"missing baselines (first 5): {dict(list(missing_app.items())[:5])}",
+    )
+
     # Spot-check ac-2.5 if it exists (known automated control with specific rules)
     ac25_src = next((c for c in policy.controls if c.id == "ac-2.5"), None)
     if ac25_src and ac25_src.rules:
