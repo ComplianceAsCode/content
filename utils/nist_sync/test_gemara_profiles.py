@@ -63,6 +63,17 @@ UNEXPECTED_PARAMS = {
     },
 }
 
+# (rule, variable, resolved value) with a LITERAL expected value, so the check
+# is not circular with BuildData.resolve_variable_value.
+LITERAL_VALUES = {
+    "rhel9": {
+        "stig": (
+            ("accounts_password_pam_ucredit", "var_password_pam_ucredit", "-1"),
+            ("accounts_tmout", "var_accounts_tmout", "600"),
+        ),
+    },
+}
+
 
 class Result:
     def __init__(self):
@@ -194,6 +205,14 @@ def test_profile(product: str, profile_name: str, expect_var, unselected_rule, r
         r.check(var not in rule_vars,
                 f"{rule} does not capture {var} (whole-name match, not a substring)")
 
+    for rule, var, expected in LITERAL_VALUES.get(product, {}).get(profile_name, ()):
+        rule_params = {
+            p["id"]: p for p in plans_by_rule.get(rule, {}).get("parameters", [])
+        }
+        got = rule_params.get(var, {}).get("accepted-values")
+        r.check(got == [expected],
+                f"{rule} resolves {var} to {expected!r} (got {got!r})")
+
     mismatches = []
     for var, prm in params_by_var.items():
         sel = selectors.get(var)
@@ -225,6 +244,38 @@ def test_profile(product: str, profile_name: str, expect_var, unselected_rule, r
             "each mapping-reference version matches its catalog, no version in id")
 
 
+def test_hidden_profiles(r: Result) -> None:
+    """Hidden profiles are not in the data stream and must not be exported."""
+    build_dir = _REPO_ROOT / "build"
+    prof_dir = build_dir / "rhel8" / "profiles"
+    if not prof_dir.is_dir():
+        print("\n[SKIP] hidden-profile check: rhel8 not built")
+        return
+    hidden = {
+        p.stem for p in prof_dir.glob("*.profile")
+        if read_resolved_profile(p).hidden
+    }
+    if not hidden:
+        print("\n[SKIP] hidden-profile check: no hidden rhel8 profiles")
+        return
+
+    print("\n[5] Hidden profiles skipped")
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        export_profiles_for_product(
+            "rhel8", _REPO_ROOT, build_dir, out,
+            profiles_want=None, skip=set(), validate=False, verbose=False,
+        )
+        policies = {p.name for p in (out / "governance" / "policies").glob("*-policy.yaml")}
+    leaked = sorted(
+        f"rhel8-{name.replace('_', '-')}-policy.yaml"
+        for name in hidden
+        if f"rhel8-{name.replace('_', '-')}-policy.yaml" in policies
+    )
+    r.check(not leaked,
+            f"hidden profiles not exported ({len(hidden)} hidden; leaked={leaked})")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--product", default="rhel9")
@@ -234,12 +285,13 @@ def main() -> None:
     args = ap.parse_args()
 
     profiles = [args.profile] if args.profile else (
-        ["stig", "ospp", "bsi"] if args.product == "rhel9" else ["stig"]
+        ["stig", "ospp", "bsi", "cui_enhanced"] if args.product == "rhel9" else ["stig"]
     )
     r = Result()
     for profile_name in profiles:
         test_profile(args.product, profile_name, args.expect_var,
                      args.unselected_rule, r)
+    test_hidden_profiles(r)
 
     print("\n" + "=" * 56)
     print(f"SUMMARY: {'FAILED' if r.failed else 'OK'} ({r.failed} failed)")

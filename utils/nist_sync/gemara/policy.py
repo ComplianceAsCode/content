@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import ssg.products
 
+from .builddata import BuildData, is_rule_attribute_assignment, mentions_name
 from .catalog import is_placeholder_requirement
 from .frameworks import Framework, NistFramework
 from .schema import GEMARA_VERSION
@@ -67,6 +68,7 @@ def extract_rules_from_catalog(
     catalog: Dict[str, Any],
     baseline: Optional[str] = None,
     product: Optional[str] = None,
+    build_data: Optional[BuildData] = None,
 ) -> List[RuleEntry]:
     """Extract unique XCCDF rule IDs from a ControlCatalog.
 
@@ -74,12 +76,18 @@ def extract_rules_from_catalog(
       - rule_id is the raw CaC rule ID (e.g. 'accounts_tmout')
       - nist_control_ids is the list of NIST controls that reference this rule
       - parameters is a sorted list of (var_name, var_value) tuples for control-file
-        variable overrides whose rule.yml references var_name (empty if none apply)
+        variable overrides whose rule actually uses var_name (empty if none apply).
+        var_value is the *resolved* value (selector 1 -> -1), never the selector.
+
+    ``build_data`` supplies the resolved variable values and the rule->variable
+    mapping. Without it, values fall back to the raw selector and pairing to
+    ``rule.yml`` text only (no build available).
     """
     rule_to_controls: Dict[str, List[str]] = {}
     rule_to_parameters: Dict[str, Dict[str, str]] = {}
     baseline_key = f"{product}-{baseline}" if (baseline and product) else baseline
     rule_index = _rule_content_index()
+    rule_var_map = build_data.rule_variables() if build_data is not None else {}
 
     for ctrl in catalog.get("controls", []):
         ctrl_id = ctrl.get("id", "")
@@ -109,6 +117,8 @@ def extract_rules_from_catalog(
             req_id = req.get("id", "")
             if is_placeholder_requirement(req_id):
                 continue
+            if is_rule_attribute_assignment(req_id):
+                continue
             text = req.get("text", "")
             if text.startswith("Variable '"):
                 continue
@@ -121,10 +131,21 @@ def extract_rules_from_catalog(
                 rule_to_controls[rule_id].append(ctrl_id)
 
             if control_variables:
+                # Union of two complementary sources (same as profiles mode):
+                # the OVAL-derived mapping catches OVAL/template-only variables,
+                # rule.yml text catches remediation-only ones. Whole-name match.
+                names = {v for v, _ in control_variables if v}
+                used = {v for v in rule_var_map.get(rule_id, []) if v in names}
                 rule_content = rule_index.get(rule_id, "")
-                for var_name, var_value in control_variables:
-                    if var_name and var_name in rule_content:
-                        rule_to_parameters.setdefault(rule_id, {})[var_name] = var_value
+                if rule_content:
+                    used |= {v for v in names if mentions_name(rule_content, v)}
+                for var_name, selector in control_variables:
+                    if var_name in used:
+                        value = (
+                            build_data.resolve_variable_value(var_name, selector)
+                            if build_data is not None else selector
+                        )
+                        rule_to_parameters.setdefault(rule_id, {})[var_name] = value
 
     return sorted(
         (rule_id, controls, sorted(rule_to_parameters.get(rule_id, {}).items()))
