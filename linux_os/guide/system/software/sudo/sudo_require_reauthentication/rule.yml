@@ -46,8 +46,13 @@ ocil: |-
     when using the "sudo" command to elevate privileges, run the following command:
     <pre>sudo grep -ri '^Defaults.*timestamp_timeout' /etc/sudoers /etc/sudoers.d</pre>
     The output should be:
+    {{% if product in ["ol8", "ol9"] %}}
+    <pre>Defaults timestamp_timeout=0</pre>
+    The effective setting must be zero.
+    {{% else %}}
     <pre>/etc/sudoers:Defaults timestamp_timeout=0</pre> or "timestamp_timeout" is set to a positive number.
     If conflicting results are returned, this is a finding.
+    {{% endif %}}
 
 fixtext: |-
     Configure {{{ full_name }}} to re-authenticate "sudo" commands after the specified timeout:
