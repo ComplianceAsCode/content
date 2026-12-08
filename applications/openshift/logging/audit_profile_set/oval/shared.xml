@@ -1,0 +1,69 @@
+<def-group>
+  <definition class="compliance" id="audit_profile_set" version="1">
+    {{{ oval_metadata("The cluster audit profile should match the required profile or use AllRequestBodies when WriteRequestBodies is required.", rule_title=rule_title) }}}
+    <criteria>
+      <criterion comment="The API server configuration is available" test_ref="test_audit_profile_file_exists"/>
+      <criteria operator="OR">
+        <criterion comment="The audit profile matches the requirement" test_ref="test_audit_profile_matches"/>
+        <criteria operator="AND">
+          <criterion comment="The required profile is WriteRequestBodies" test_ref="test_audit_profile_requires_write_bodies"/>
+          <criterion comment="The audit profile is AllRequestBodies" test_ref="test_audit_profile_logs_all_bodies"/>
+        </criteria>
+      </criteria>
+    </criteria>
+  </definition>
+
+  <unix:file_test id="test_audit_profile_file_exists" version="1" check="all" check_existence="only_one_exists"
+                  comment="Find the API server configuration file">
+    <unix:object object_ref="object_audit_profile_file"/>
+  </unix:file_test>
+  <unix:file_object id="object_audit_profile_file" version="1">
+    <unix:filepath var_ref="audit_profile_file_location"/>
+  </unix:file_object>
+
+  <ind:yamlfilecontent_test id="test_audit_profile_matches" version="1" check="all" check_existence="only_one_exists"
+                            comment="Compare the configured and required audit profiles">
+    <ind:object object_ref="object_audit_profile"/>
+    <ind:state state_ref="state_audit_profile_matches"/>
+  </ind:yamlfilecontent_test>
+  <ind:yamlfilecontent_test id="test_audit_profile_logs_all_bodies" version="1" check="all" check_existence="only_one_exists"
+                            comment="Check whether the cluster logs all request bodies">
+    <ind:object object_ref="object_audit_profile"/>
+    <ind:state state_ref="state_audit_profile_logs_all_bodies"/>
+  </ind:yamlfilecontent_test>
+  <ind:yamlfilecontent_object id="object_audit_profile" version="1">
+    <ind:filepath var_ref="audit_profile_file_location"/>
+    <ind:yamlpath>spec.audit.profile</ind:yamlpath>
+  </ind:yamlfilecontent_object>
+  <ind:yamlfilecontent_state id="state_audit_profile_matches" version="1">
+    <ind:value datatype="record">
+      <field name="#" datatype="string" var_ref="var_openshift_audit_profile"/>
+    </ind:value>
+  </ind:yamlfilecontent_state>
+  <ind:yamlfilecontent_state id="state_audit_profile_logs_all_bodies" version="1">
+    <ind:value datatype="record">
+      <field name="#" datatype="string">AllRequestBodies</field>
+    </ind:value>
+  </ind:yamlfilecontent_state>
+
+  <ind:variable_test id="test_audit_profile_requires_write_bodies" version="1" check="all" check_existence="only_one_exists"
+                      comment="Check whether the requirement is to log write request bodies">
+    <ind:object object_ref="object_audit_profile_requirement"/>
+    <ind:state state_ref="state_audit_profile_requires_write_bodies"/>
+  </ind:variable_test>
+  <ind:variable_object id="object_audit_profile_requirement" version="1">
+    <ind:var_ref>var_openshift_audit_profile</ind:var_ref>
+  </ind:variable_object>
+  <ind:variable_state id="state_audit_profile_requires_write_bodies" version="1">
+    <ind:value datatype="string">WriteRequestBodies</ind:value>
+  </ind:variable_state>
+
+  <local_variable id="audit_profile_file_location" version="1" datatype="string" comment="Path to the API server configuration">
+    <concat>
+      <variable_component var_ref="ocp_data_root"/>
+      <literal_component>/apis/config.openshift.io/v1/apiservers/cluster</literal_component>
+    </concat>
+  </local_variable>
+  <external_variable id="ocp_data_root" version="1" datatype="string" comment="Root of OCP data dump"/>
+  <external_variable id="var_openshift_audit_profile" version="1" datatype="string" comment="Required OpenShift audit profile"/>
+</def-group>
