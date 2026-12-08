@@ -25,6 +25,8 @@
 
 - name: "{{{ rule_title }}} - Update /etc/audit/rules.d/logins.rules to audit lastlog"
   ansible.builtin.lineinfile:
+    insertbefore: '^\s*-e\s+2\s*$'
+    firstmatch: true
     path: /etc/audit/rules.d/logins.rules
     line: "{{ item.rule }}"
     regexp: "{{ item.regex }}"
@@ -37,6 +39,8 @@
 
 - name: "{{{ rule_title }}} - Update /etc/audit/audit.rules to audit lastlog"
   ansible.builtin.lineinfile:
+    insertbefore: '^\s*-e\s+2\s*$'
+    firstmatch: true
     path: /etc/audit/audit.rules
     line: "{{ item.rule }}"
     regexp: "{{ item.regex }}"

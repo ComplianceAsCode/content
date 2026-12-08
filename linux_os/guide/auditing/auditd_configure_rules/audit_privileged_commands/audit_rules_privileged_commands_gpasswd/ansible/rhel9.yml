@@ -24,6 +24,8 @@
 
 - name: "{{{ rule_title }}} - Update /etc/audit/rules.d/audit.rules to audit gpasswd"
   ansible.builtin.lineinfile:
+    insertbefore: '^\s*-e\s+2\s*$'
+    firstmatch: true
     path: /etc/audit/rules.d/audit.rules
     line: "{{ item.rule }}"
     regexp: "{{ item.regex }}"
@@ -36,6 +38,8 @@
 
 - name: "{{{ rule_title }}} - Update /etc/audit/audit.rules to audit gpasswd"
   ansible.builtin.lineinfile:
+    insertbefore: '^\s*-e\s+2\s*$'
+    firstmatch: true
     path: /etc/audit/audit.rules
     line: "{{ item.rule }}"
     regexp: "{{ item.regex }}"

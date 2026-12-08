@@ -55,6 +55,8 @@
 {{% if product in ["fedora", "rhel10"] %}}
     - name: {{{ rule_title }}} - Ensure Rules for All Privileged Commands in augenrules Format 32-bit
       ansible.builtin.lineinfile:
+        insertbefore: '^\s*-e\s+2\s*$'
+        firstmatch: true
         path: /etc/audit/rules.d/privileged.rules
         line: '-a always,exit -F arch=b32 -F path={{ item }} -F perm=x -F auid>={{{ auid }}} -F auid!=unset -F key=privileged'
         regexp: "^.* -F arch=b32 -F path={{ item | regex_escape() }} .*$"
@@ -65,6 +67,8 @@
 
     - name: {{{ rule_title }}} - Ensure Rules for All Privileged Commands in auditctl Format 32-bit
       ansible.builtin.lineinfile:
+        insertbefore: '^\s*-e\s+2\s*$'
+        firstmatch: true
         path: /etc/audit/audit.rules
         line: '-a always,exit -F arch=b32 -F path={{ item }} -F perm=x -F auid>={{{ auid }}} -F auid!=unset -F key=privileged'
         regexp: "^.* -F arch=b32 -F path={{ item | regex_escape() }} .*$"
@@ -75,6 +79,8 @@
 
     - name: {{{ rule_title }}} - Ensure Rules for All Privileged Commands in augenrules Format 64-bit
       ansible.builtin.lineinfile:
+        insertbefore: '^\s*-e\s+2\s*$'
+        firstmatch: true
         path: /etc/audit/rules.d/privileged.rules
         line: '-a always,exit -F arch=b64 -F path={{ item }} -F perm=x -F auid>={{{ auid }}} -F auid!=unset -F key=privileged'
         regexp: "^.* -F arch=b64 -F path={{ item | regex_escape() }} .*$"
@@ -86,6 +92,8 @@
 
     - name: {{{ rule_title }}} - Ensure Rules for All Privileged Commands in auditctl Format 64-bit
       ansible.builtin.lineinfile:
+        insertbefore: '^\s*-e\s+2\s*$'
+        firstmatch: true
         path: /etc/audit/audit.rules
         line: '-a always,exit -F arch=b64 -F path={{ item }} -F perm=x -F auid>={{{ auid }}} -F auid!=unset -F key=privileged'
         regexp: "^.* -F arch=b64 -F path={{ item | regex_escape() }} .*$"
@@ -97,6 +105,8 @@
 {{% else %}}
     - name: {{{ rule_title }}} - Ensure Rules for All Privileged Commands in augenrules Format
       ansible.builtin.lineinfile:
+        insertbefore: '^\s*-e\s+2\s*$'
+        firstmatch: true
         path: /etc/audit/rules.d/privileged.rules
         line: '-a always,exit -F path={{ item }} -F perm=x -F auid>={{{ auid }}} -F auid!=unset -F key=privileged'
         regexp: "^.*path={{ item | regex_escape() }} .*$"
@@ -107,6 +117,8 @@
 
     - name: {{{ rule_title }}} - Ensure Rules for All Privileged Commands in auditctl Format
       ansible.builtin.lineinfile:
+        insertbefore: '^\s*-e\s+2\s*$'
+        firstmatch: true
         path: /etc/audit/audit.rules
         line: '-a always,exit -F path={{ item }} -F perm=x -F auid>={{{ auid }}} -F auid!=unset -F key=privileged'
         regexp: "^.*path={{ item | regex_escape() }} .*$"
