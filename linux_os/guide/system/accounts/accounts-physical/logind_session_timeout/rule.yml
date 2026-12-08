@@ -48,6 +48,10 @@ references:
 ocil_clause: "the option is not configured"
 
 ocil: |-
+    {{% if product == "ol8" %}}
+    For a cloud-hosted system, have the assessor verify the applicability exception when
+    <tt>ClientAliveInterval</tt> is configured as covered by V-248553.
+    {{% endif %}}
     Display the contents of the file <tt>/etc/systemd/logind.conf</tt>:
     <pre>cat /etc/systemd/logind.conf</pre>
     Ensure that there is a section <tt>[login]</tt> which contains the

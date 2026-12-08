@@ -1,7 +1,7 @@
 documentation_complete: true
 
 metadata:
-    version: V2R9
+    version: V2R10
 
 reference: https://www.cyber.mil/stigs/downloads/?_dl_facet_stigs=operating-systems%2Cunix-linux
 
@@ -9,7 +9,7 @@ title: 'DISA STIG for Oracle Linux 8'
 
 description: |-
     This profile contains configuration checks that align to the
-    DISA STIG for Oracle Linux 8 V2R9.
+    DISA STIG for Oracle Linux 8 V2R10.
 
 selections:
     ### Variables
@@ -52,7 +52,7 @@ selections:
     - var_account_disable_inactivity=35
     - var_auditd_action_mail_acct=root
     - var_time_service_set_maxpoll=18_hours
-    - var_accounts_maximum_age_login_defs=60
+    - var_accounts_maximum_age_login_defs=180
     - var_auditd_space_left_percentage=25pc
     - var_auditd_space_left_action=email
     - var_auditd_disk_error_action=ol8
@@ -67,19 +67,25 @@ selections:
     - var_multiple_time_servers=stig
 
     ### Enable / Configure FIPS
-    # OL08-00-010020, OL08-00-010182
+    # OL08-00-010020
     - enable_fips_mode
-    - var_system_crypto_policy=fips_stig
+    - var_system_crypto_policy=fips
     # OL08-00-010180
     - package_crypto-policies_installed
     - package_crypto-policies_installed.severity=high
-    # OL08-00-010183
+    # OL08-00-010182, OL08-00-010183
     - configure_crypto_policy
-    # OL08-00-010181, OL08-00-010184, OL08-00-010182
+    # OL08-00-010184
     - fips_crypto_subpolicy
     - fips_crypto_subpolicy.severity=high
-    - fips_custom_stig_sub_policy
-    - fips_custom_stig_sub_policy.severity=high
+    # OL08-00-010287
+    - configure_ssh_crypto_policy
+    - configure_ssh_crypto_policy.severity=high
+
+    # OL08-00-010293
+    - configure_openssl_crypto_policy
+    - configure_openssl_crypto_policy.severity=high
+
     # OL08-00-010187
     - configure_bind_crypto_policy
     # OL08-00-010186
@@ -90,6 +96,9 @@ selections:
 
     # Other needed rules
     - enable_authselect
+
+    # OL08-00-010195
+    - no_shelllogin_for_systemaccounts
 
     ### Rules:
     # OL08-00-010000
@@ -340,9 +349,6 @@ selections:
 
     # OL08-00-010470
     - no_user_host_based_files
-
-    # OL08-00-010471
-    - service_rngd_enabled
 
     # OL08-00-010472
     - package_rng-tools_installed
@@ -895,9 +901,11 @@ selections:
     # OL08-00-030603
     - configure_usbguard_auditbackend
 
+    # OL08-00-030565
+    - audit_rules_privileged_commands_useradd
+
     # OL08-00-030610
-    - file_permissions_etc_audit_auditd
-    - file_permissions_etc_audit_rulesd
+    - file_permissions_audit_configuration_stig
 
     # OL08-00-030620
     - file_audit_tools_permissions
