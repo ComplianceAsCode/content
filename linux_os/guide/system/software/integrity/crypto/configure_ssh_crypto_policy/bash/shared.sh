@@ -2,7 +2,7 @@
 
 SSH_CONF="{{{ sshd_sysconfig_file }}}"
 
-{{% if product == "rhel8" %}}
+{{% if product in ["ol8", "rhel8"] %}}
 # Replace an uncommented 'CRYPTO_POLICY' assignment with the commented directive
 # so that the SSH daemon uses the systemwide crypto policy.
 sed -i "s/^\s*CRYPTO_POLICY\s*=.*$/# CRYPTO_POLICY=/I" "$SSH_CONF"
