@@ -1,0 +1,60 @@
+# platform = multi_platform_all
+# reboot = false
+# strategy = enable
+# complexity = low
+# disruption = low
+
+{{% if init_system == "systemd" %}}
+
+- name: "{{{ rule_title }}} - Enable service pcscd"
+  block:
+  - name: Gather the package facts
+    ansible.builtin.package_facts:
+      manager: auto
+
+  - name: "{{{ rule_title }}} - Configure installed pcscd units"
+    block:
+    - name: "{{{ rule_title }}} - Find pcscd socket unit"
+      ansible.builtin.find:
+        paths:
+        - /etc/systemd/system
+        - /run/systemd/system
+        - /usr/lib/systemd/system
+        - /lib/systemd/system
+        - /usr/local/lib/systemd/system
+        patterns: pcscd.socket
+        file_type: any
+      register: pcscd_socket_unit
+      check_mode: false
+
+    # Socket-activated packages keep pcscd.service indirectly enabled through
+    # Also=pcscd.socket. Re-enabling the service reports a change on every run.
+    - name: "{{{ rule_title }}} - Unmask socket-activated pcscd service"
+      ansible.builtin.systemd:
+        name: pcscd.service
+        masked: false
+      when: pcscd_socket_unit.matched > 0
+
+    - name: "{{{ rule_title }}} - Enable pcscd socket"
+      ansible.builtin.systemd:
+        name: pcscd.socket
+        enabled: true
+        state: started
+        masked: false
+      when: pcscd_socket_unit.matched > 0
+
+    - name: "{{{ rule_title }}} - Enable pcscd service without socket activation"
+      ansible.builtin.systemd:
+        name: pcscd.service
+        enabled: true
+        state: started
+        masked: false
+      when: pcscd_socket_unit.matched == 0
+    when:
+    - '"pcsc-lite" in ansible_facts.packages'
+  tags:
+  - special_service_block
+
+{{% else %}}
+JINJA TEMPLATE ERROR: Unknown init system '{{{ init_system }}}'
+{{% endif %}}
