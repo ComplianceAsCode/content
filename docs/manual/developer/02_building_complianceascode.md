@@ -313,6 +313,38 @@ The thin Datastream is stored under the normal Datastream name (for example, `ss
     ./build_product fedora --rule-id enable_fips_mode
 ```
 
+### Building Only Selected Profiles
+
+By default, a product is built with all its profiles.
+To build a smaller data stream with only some profiles, list them in a manifest and pass it with `--config`.
+The manifest lists products and, optionally, the only profiles to build for each of them.
+Profile IDs are the names of the files in `products/<product>/profiles/`, without the `.profile` extension.
+A product without `profiles` (or with `profiles: all`) is built with all its profiles.
+
+```yaml
+products:
+  - name: ocp4
+    profiles:
+      - cis
+      - cis-vm-extension
+  - name: rhcos4
+```
+
+```bash
+    ./build_product --config my-manifest.yml
+```
+
+Only the selected profiles are built, and so are only the rules, variables, groups and OVAL definitions that those profiles use.
+For products with CEL content, only the CEL profiles listed in the manifest are included, together with the rules they select.
+For example, building `ocp4` with the manifest above reduces the data stream from 34 profiles and 357 rules to the `cis` profile and its 96 rules.
+
+Without product arguments, every product in the manifest is built.
+Products given as arguments choose which of the products in the manifest are built instead, for example `./build_product ocp4 --config my-manifest.yml`; a product that is not in the manifest is an error.
+The manifest is validated before the build starts, and `--config` cannot be combined with `--thin` or `--rule-id`.
+
+`utils/build_ds_container.py` accepts the same `--config` option, so a content image and its ProfileBundles can be created from the selected profiles only.
+The products, and the ProfileBundles created for them, are then taken from the manifest instead of `--product`.
+
 ### Building CEL Content
 
 CEL (Common Expression Language) content is available for Kubernetes and OpenShift products.
