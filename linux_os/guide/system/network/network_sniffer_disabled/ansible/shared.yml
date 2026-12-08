@@ -9,11 +9,23 @@
     cmd: ip -o link show
   register: network_interfaces
   changed_when: false
+  check_mode: false
 
 - name: "{{{ rule_title }}} - Disable promiscuous mode"
   ansible.builtin.command:
-    cmd: ip link set dev {{ (item.split(':')[1] | trim).split('@')[0] }} multicast off promisc off
+    argv:
+      - ip
+      - link
+      - set
+      - dev
+      - "{{ (item.split(':')[1] | trim).split('@')[0] }}"
+      - multicast
+      - 'off'
+      - promisc
+      - 'off'
   changed_when: true
   loop: "{{ network_interfaces.stdout_lines }}"
-  when: network_interfaces.stdout_lines is defined and item.split(':') | length >= 3
-
+  when:
+    - network_interfaces.stdout_lines is defined
+    - item.split(':') | length >= 3
+    - item.split(':')[2] is search('<([^>]*,)?PROMISC(,|>)')
