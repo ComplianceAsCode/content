@@ -24,7 +24,7 @@ for lr_file in /etc/logrotate.conf /etc/logrotate.d/*; do
         n = split(h, a, /[ \t\n{]+/)
         for (i = 1; i <= n; i++) {
             f = a[i]
-            gsub(/"/, "", f)
+            gsub(/["\047]/, "", f)
             if (f !~ /^\/var\/log\//) continue
             if (f ~ /^\/var\/log\/apt\//) continue
             sub(/.*\//, "", f)

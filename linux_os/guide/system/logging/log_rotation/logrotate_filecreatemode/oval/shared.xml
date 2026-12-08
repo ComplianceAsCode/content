@@ -16,8 +16,8 @@
   <!-- Text outside braces that is not inside a comment. -->
   {{% set outside_regex = "(?:[^{}#]|(?>#[^\\n]*))" %}}
   <!-- A path under /var/log that is not wtmp, btmp, lastlog or under
-       /var/log/apt/. -->
-  {{% set path_regex = '(?&lt;![^\\s"])/var/log/(?!apt/)(?:[^\\s{}"]*/)?(?![bw]tmp|lastlog)[^\\s{}"/]+(?=[\\s{"])' %}}
+       /var/log/apt/. The path may be in double or single quotes. -->
+  {{% set path_regex = '(?&lt;![^\\s"\'])/var/log/(?!apt/)(?:[^\\s{}"\']*/)?(?![bw]tmp|lastlog)[^\\s{}"\'/]+(?=[\\s{"\'])' %}}
 
   <ind:textfilecontent54_test id="tst_{{{ rule_id }}}_global" version="1"
       check="all" check_existence="none_exist"
