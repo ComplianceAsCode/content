@@ -51,6 +51,13 @@ def parse_args():
         choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
         help="write debug information to the log up to the LOG_LEVEL.",
     )
+    parser.add_argument(
+        "--enabled-profiles",
+        default="",
+        help="Comma-separated list of the only profile IDs to include. Rules that are not "
+        "selected by any of them are dropped. All profiles are included if empty. "
+        "e.g.: cis-vm-extension,stig-vm-extension",
+    )
     return parser.parse_args()
 
 
@@ -379,6 +386,26 @@ def generate_cel_content(cel_rules, profiles, all_rules=None):
     return content
 
 
+def keep_enabled_profiles(cel_rules, profiles, enabled_profiles):
+    """
+    Keep only the enabled profiles and the CEL rules they select.
+
+    Args:
+        cel_rules: Dictionary of rule_id -> rule object for rules with CEL checks
+        profiles: List of profiles targeting the CEL checking engine
+        enabled_profiles: Collection of the IDs of the profiles to keep
+
+    Returns:
+        tuple: (cel_rules, profiles) limited to the enabled profiles
+    """
+    profiles = [p for p in profiles if p.id_ in enabled_profiles]
+    selected_rule_ids = {rule_id for p in profiles for rule_id in p.selected}
+    cel_rules = {
+        rule_id: rule for rule_id, rule in cel_rules.items() if rule_id in selected_rule_ids
+    }
+    return cel_rules, profiles
+
+
 def main():
     args = parse_args()
     setup_logging(args.log)
@@ -389,6 +416,10 @@ def main():
     # Load profiles
     cel_rule_ids = set(cel_rules.keys())
     profiles = load_profiles(args.profiles_dir, cel_rule_ids)
+
+    if args.enabled_profiles:
+        cel_rules, profiles = keep_enabled_profiles(
+            cel_rules, profiles, args.enabled_profiles.split(","))
 
     if not cel_rules and not profiles:
         content = {'profiles': [], 'rules': []}
