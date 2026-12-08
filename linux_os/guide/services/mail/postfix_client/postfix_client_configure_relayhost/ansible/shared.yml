@@ -4,4 +4,16 @@
 # complexity = low
 # disruption = low
 {{{ ansible_instantiate_variables("var_postfix_relayhost") }}}
-{{{ ansible_only_lineinfile(msg='Set relayhost in the Postfix configuration file', path='/etc/postfix/main.cf', line_regex='^relayhost\s*=.*$', new_line='relayhost = {{ var_postfix_relayhost }}', create='yes', block=True, rule_title=rule_title) }}}
+
+- name: "{{{ rule_title }}} - Set relayhost in /etc/postfix/main.cf"
+  ansible.builtin.lineinfile:
+    path: /etc/postfix/main.cf
+    regexp: '^relayhost[ \t]*='
+    line: 'relayhost = {{ var_postfix_relayhost }}'
+    create: true
+
+- name: "{{{ rule_title }}} - Replace every relayhost setting, including its continuation lines"
+  ansible.builtin.replace:
+    path: /etc/postfix/main.cf
+    regexp: '^relayhost[ \t]*=.*(?:(?:\n[ \t]*#.*|\n[ \t]*$)*\n[ \t]+[^\s#].*)*'
+    replace: 'relayhost = {{ var_postfix_relayhost }}'
