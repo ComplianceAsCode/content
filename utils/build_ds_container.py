@@ -12,6 +12,8 @@ import uuid
 
 import yaml
 
+import manifest_handler
+
 
 DESCRIPTION = '''
 A tool for building compliance content for Kubernetes clusters.
@@ -58,6 +60,13 @@ parser.add_argument(
         'Do not build any content. Create profile bundles from the referenced k8s content image'),
     )
 parser.add_argument(
+    '--config',
+    help=(
+        'Manifest YAML listing the products and the only profiles to build, '
+        'see utils/manifest_handler.py. The products, and the ProfileBundles '
+        'created for them, are taken from the manifest instead of --product. '
+        'Cannot be combined with --build-in-cluster or --push-content-image.'))
+parser.add_argument(
     '-d', '--debug',
     help=(
         'Provide debug output during the build process. This option is '
@@ -89,6 +98,13 @@ parser.add_argument(
     '-t', '--container-image-tag',
     help='A unique tag for the container image.')
 args = parser.parse_args()
+if args.config and (args.build_in_cluster or args.push_content_image):
+    parser.error('--config cannot be combined with --build-in-cluster or --push-content-image')
+if args.config:
+    try:
+        args.products = list(manifest_handler.load_manifest(args.config))
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        parser.error(f'invalid manifest {args.config}: {e}')
 
 CAPTURE_OUTPUT = not args.debug
 DEBUG_LEVEL = log.INFO
@@ -122,18 +138,25 @@ def ensure_namespace_exists():
         log.debug(f'Assuming {args.namespace} namespace exists.')
 
 
-def build_content_locally(products):
+def build_content_locally(products, config_file=None):
     """Build compliance content locally for a list of products.
 
     :param products: list of strings
+    :param config_file: optional path to manifest YAML for profile filtering
     """
 
     build_binary_path = os.path.join(REPO_PATH, 'build_product')
-    command = [build_binary_path] + products
+    if config_file:
+        command = [build_binary_path, '--config', config_file]
+    else:
+        command = [build_binary_path] + products
     if args.debug:
         command.append('--debug')
     subprocess.run(command, check=True, capture_output=CAPTURE_OUTPUT)
-    log.info(f'Successfully built content for {", ".join(products)}')
+    if config_file:
+        log.info(f'Successfully built content using manifest: {config_file}')
+    else:
+        log.info(f'Successfully built content for {", ".join(products)}')
 
 
 # NOTE(lbragstad): This could use something like podman-py.
@@ -314,7 +337,7 @@ ensure_namespace_exists()
 
 
 if args.repository:
-    build_content_locally(args.products)
+    build_content_locally(args.products, config_file=args.config)
     build_container_image()
 
     # generate a container image tag if the user didn't supply one
@@ -332,7 +355,7 @@ elif args.build_in_cluster:
     setup_remote_build_resources()
     output_directory = REPO_PATH
 else:
-    build_content_locally(args.products)
+    build_content_locally(args.products, config_file=args.config)
     setup_local_build_resources()
     output_directory = tempfile.mkdtemp()
     copy_build_files_to_output_directory(output_directory)
