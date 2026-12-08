@@ -71,6 +71,9 @@
 {{{ ansible_audit_auditctl_add_watch_rule(path='/etc/network/', permissions='wa', key='audit_rules_networkconfig_modification', rule_title=rule_title) }}}
 {{{ ansible_audit_augenrules_add_watch_rule(path='/etc/netplan/', permissions='wa', key='audit_rules_networkconfig_modification', rule_title=rule_title) }}}
 {{{ ansible_audit_auditctl_add_watch_rule(path='/etc/netplan/', permissions='wa', key='audit_rules_networkconfig_modification', rule_title=rule_title) }}}
+{{% elif product in ['opensuse16', 'sle16', 'slmicro6'] %}}
+{{{ ansible_audit_augenrules_add_watch_rule(path='/etc/NetworkManager/system-connections', permissions='wa', key='audit_rules_networkconfig_modification', rule_title=rule_title) }}}
+{{{ ansible_audit_auditctl_add_watch_rule(path='/etc/NetworkManager/system-connections', permissions='wa', key='audit_rules_networkconfig_modification', rule_title=rule_title) }}}
 {{% else -%}}
 {{{ ansible_audit_augenrules_add_watch_rule(path='/etc/sysconfig/network', permissions='wa', key='audit_rules_networkconfig_modification', rule_title=rule_title) }}}
 {{{ ansible_audit_auditctl_add_watch_rule(path='/etc/sysconfig/network', permissions='wa', key='audit_rules_networkconfig_modification', rule_title=rule_title) }}}

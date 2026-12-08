@@ -2,6 +2,8 @@
 {{% set paths = ('/etc/issue', '/etc/issue.net', '/etc/hosts', '/etc/networks', '/etc/network/', '/etc/netplan/') %}}
 {{% elif 'ubuntu' in product or 'debian' in product %}}
 {{% set paths = ('/etc/issue', '/etc/issue.net', '/etc/hosts', '/etc/networks', '/etc/network/') %}}
+{{% elif product in ['opensuse16', 'sle16', 'slmicro6'] %}}
+{{% set paths = ('/etc/issue', '/etc/issue.net', '/etc/hosts', '/etc/NetworkManager/system-connections') %}}
 {{% else %}}
 {{% set paths = ('/etc/issue', '/etc/issue.net', '/etc/hosts', '/etc/sysconfig/network') %}}
 {{% endif %}}
