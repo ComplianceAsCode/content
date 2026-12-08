@@ -4,11 +4,13 @@ name: telnet
 packages:
 - telnet
 - telnet-server
+- telnet-ssl
 - telnetd
 - telnetd-ssl
 rules:
 - package_inetutils-telnet_removed
 - package_telnet-server_removed
+- package_telnet-ssl_removed
 - package_telnet_removed
 - package_telnetd-ssl_removed
 - package_telnetd_removed

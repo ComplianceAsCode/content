@@ -1,0 +1,22 @@
+documentation_complete: true
+
+title: 'Remove the atftp Package'
+
+description: |-
+    The <tt>atftp</tt> package contains the Advanced Trivial File Transfer
+    Protocol client. Trivial File Transfer Protocol (TFTP) is a simple file
+    transfer protocol that does not support authentication.
+    {{{ describe_package_remove(package="atftp") }}}
+
+rationale: |-
+    It is recommended that TFTP clients be removed, unless there is a
+    specific need for TFTP, to reduce the potential attack surface.
+
+severity: low
+
+ocil: '{{{ describe_package_remove(package="atftp") }}}'
+
+template:
+    name: package_removed
+    vars:
+        pkgname: atftp

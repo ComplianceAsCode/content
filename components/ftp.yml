@@ -1,7 +1,11 @@
 name: ftp
 packages:
 - ftp
+- ftp-ssl
+- inetutils-ftp
 - tnftp
 rules:
+- package_ftp-ssl_removed
 - package_ftp_removed
+- package_inetutils-ftp_removed
 - package_tnftp_removed

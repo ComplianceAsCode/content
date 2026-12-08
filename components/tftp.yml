@@ -1,8 +1,10 @@
 name: tftp
 packages:
+- atftp
 - tftp
 - tftp-server
 rules:
+- package_atftp_removed
 - package_tftp-server_removed
 - package_tftp_removed
 - service_tftp_disabled
