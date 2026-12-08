@@ -577,3 +577,18 @@ def test_profile_ospp_with_invalid_status():
     value_file = os.path.join(DATADIR, "ospp_invalid_status.profile")
     with pytest.raises(RuntimeError):
         profile = ssg.build_yaml.Profile.from_yaml(value_file)  # noqa: F841
+
+
+def test_benchmark_keep_enabled_profiles():
+    benchmark = ssg.build_yaml.Benchmark("test")
+    benchmark.profiles = [ssg.build_yaml.Profile(i) for i in ("cis", "stig", "e8")]
+    benchmark.keep_enabled_profiles(["stig", "e8"])
+    assert [p.id_ for p in benchmark.profiles] == ["stig", "e8"]
+
+
+def test_benchmark_keep_enabled_profiles_unknown():
+    benchmark = ssg.build_yaml.Benchmark("test")
+    benchmark.profiles = [ssg.build_yaml.Profile("cis")]
+    with pytest.raises(ValueError, match="nope"):
+        benchmark.keep_enabled_profiles(["cis", "nope"])
+    assert [p.id_ for p in benchmark.profiles] == ["cis"]

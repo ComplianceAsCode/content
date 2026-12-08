@@ -591,6 +591,25 @@ class Benchmark(XCCDFEntity):
 
             self.profiles.append(new_profile)
 
+    def keep_enabled_profiles(self, enabled_profiles):
+        """
+        Removes all profiles whose ID is not in enabled_profiles.
+
+        Args:
+            enabled_profiles (iterable of str): IDs of the profiles to keep.
+
+        Raises:
+            ValueError: If one of the IDs does not match any profile.
+        """
+        enabled_profiles = set(enabled_profiles)
+        known_ids = {p.id_ for p in self.profiles}
+        missing = enabled_profiles - known_ids
+        if missing:
+            raise ValueError(
+                "Profiles not found: %s. Available profiles: %s"
+                % (", ".join(sorted(missing)), ", ".join(sorted(known_ids))))
+        self.profiles = [p for p in self.profiles if p.id_ in enabled_profiles]
+
     def unselect_empty_groups(self):
         """
         Unselects empty groups from each profile in the profiles list.
@@ -3146,31 +3165,38 @@ class LinearLoader(object):
         for rule_id, rule_fixes in self.fixes.items():
             self.rules[rule_id].add_fixes(rule_fixes)
 
-    def load_benchmark(self, directory):
+    def load_benchmark(self, directory, enabled_profiles=None):
         """
         Loads the benchmark data from the specified directory.
 
         This method performs the following steps:
         1. Loads the benchmark from a YAML file located in the given directory.
         2. Adds profiles from the resolved profiles directory.
-        3. Adds groups to the benchmark based on the first group IDs found in the directory.
-        4. Drops rules that are not included in any profile.
-        5. Unselects empty groups from the benchmark.
+        3. Keeps only the profiles listed in enabled_profiles, if given.
+        4. Adds groups to the benchmark based on the first group IDs found in the directory.
+        5. Drops rules that are not included in any profile.
+        6. Unselects empty groups from the benchmark.
 
         Args:
             directory (str): The directory from which to load the benchmark data.
+            enabled_profiles (iterable of str): IDs of the only profiles to keep. Rules selected
+                only by the other profiles are dropped from the benchmark. All profiles are
+                kept if this is empty or None.
 
         Returns:
             None
 
         Raises:
             KeyError: If a group ID is not found in the compiled and loaded groups.
+            ValueError: If enabled_profiles lists a profile that is not available.
         """
         self.benchmark = Benchmark.from_yaml(
             os.path.join(directory, "benchmark.yml"), self.env_yaml, self.product_cpes)
 
         self.benchmark.add_profiles_from_dir(
             self.resolved_profiles_dir, self.env_yaml, self.product_cpes)
+        if enabled_profiles:
+            self.benchmark.keep_enabled_profiles(enabled_profiles)
 
         benchmark_first_groups = self.find_first_groups_ids(directory)
         for gid in benchmark_first_groups:
