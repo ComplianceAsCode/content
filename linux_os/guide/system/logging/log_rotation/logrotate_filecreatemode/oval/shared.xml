@@ -1,0 +1,47 @@
+<def-group>
+  <definition class="compliance" id="{{{ rule_id }}}" version="1">
+    {{{ oval_metadata("logrotate creates log files under /var/log with mode 0640 or more restrictive.", rule_title=rule_title) }}}
+    <criteria operator="AND">
+      <criterion test_ref="tst_{{{ rule_id }}}_global"
+          comment="no global create directive is more permissive than 0640"/>
+      <criterion test_ref="tst_{{{ rule_id }}}_var_log"
+          comment="no create directive for log files under /var/log is more permissive than 0640"/>
+    </criteria>
+  </definition>
+
+  <!-- A mode is more permissive than 0640 if the owner has execute, the group
+       has write or execute, or others have any permission. The optional first
+       digit (setuid, setgid, sticky) is not checked. -->
+  {{% set mode_regex = "[0-7]?(?:[1357][0-7]{2}|[0-7][1235-7][0-7]|[0-7]{2}[1-7])(?![0-7])" %}}
+  <!-- Text outside braces that is not inside a comment. -->
+  {{% set outside_regex = "(?:[^{}#]|(?>#[^\\n]*))" %}}
+  <!-- A path under /var/log that is not wtmp, btmp, lastlog or under
+       /var/log/apt/. The path may be in double or single quotes. -->
+  {{% set path_regex = '(?&lt;![^\\s"\'])/var/log/(?!apt/)(?:[^\\s{}"\']*/)?(?![bw]tmp|lastlog)[^\\s{}"\'/]+(?=[\\s{"\'])' %}}
+
+  <ind:textfilecontent54_test id="tst_{{{ rule_id }}}_global" version="1"
+      check="all" check_existence="none_exist"
+      comment="no global create directive is more permissive than 0640">
+    <ind:object object_ref="obj_{{{ rule_id }}}_global" />
+  </ind:textfilecontent54_test>
+
+  <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_global" version="1">
+    <ind:behaviors multiline="true" singleline="false" />
+    <ind:filepath operation="pattern match">^/etc/logrotate\.(conf|d/[^/]+)$</ind:filepath>
+    <ind:pattern operation="pattern match">(?:\A|\}){{{ outside_regex }}}*?^[ \t]*create[ \t]+{{{ mode_regex }}}</ind:pattern>
+    <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
+  </ind:textfilecontent54_object>
+
+  <ind:textfilecontent54_test id="tst_{{{ rule_id }}}_var_log" version="1"
+      check="all" check_existence="none_exist"
+      comment="no create directive for log files under /var/log is more permissive than 0640">
+    <ind:object object_ref="obj_{{{ rule_id }}}_var_log" />
+  </ind:textfilecontent54_test>
+
+  <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_var_log" version="1">
+    <ind:behaviors multiline="true" singleline="false" />
+    <ind:filepath operation="pattern match">^/etc/logrotate\.(conf|d/[^/]+)$</ind:filepath>
+    <ind:pattern operation="pattern match">(?:\A|\})(?={{{ outside_regex }}}*?{{{ path_regex }}}){{{ outside_regex }}}*\{[^}]*?^[ \t]*create[ \t]+{{{ mode_regex }}}</ind:pattern>
+    <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
+  </ind:textfilecontent54_object>
+</def-group>

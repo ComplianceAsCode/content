@@ -1,0 +1,47 @@
+documentation_complete: true
+
+title: 'Ensure logrotate Creates Log Files With Restrictive Permissions'
+
+description: |-
+    After rotating a log file, <tt>logrotate</tt> creates a new, empty log
+    file with the mode given in the <tt>create</tt> directive. Configure every
+    <tt>create</tt> directive in <tt>/etc/logrotate.conf</tt> and in the files
+    in <tt>/etc/logrotate.d/</tt> that applies to log files under
+    <tt>/var/log/</tt> with mode <tt>0640</tt> or more restrictive, for example:
+    <pre>/var/log/dpkg.log {
+        monthly
+        create 0640 root root
+    }</pre>
+    A <tt>create</tt> directive without a mode keeps the mode of the rotated
+    file. Log files that may need group write access or wider read access are
+    not checked: <tt>wtmp</tt>, <tt>btmp</tt>, <tt>lastlog</tt> and the files
+    in <tt>/var/log/apt/</tt>.
+
+rationale: |-
+    Log files created by <tt>logrotate</tt> with a permissive mode can be read
+    by users who should not have access to them. Correcting the permissions of
+    existing log files is not enough, because the next rotation creates the
+    files again with the mode configured in <tt>logrotate</tt>.
+
+severity: medium
+
+platform: package[logrotate]
+
+references:
+    nist: CM-6(a)
+
+ocil_clause: 'a create directive for log files under /var/log is more permissive than 0640'
+
+ocil: |-
+    Run the following command:
+    <pre>$ sudo grep -Hn '^[[:space:]]*create[[:space:]]\+[0-7]' /etc/logrotate.conf /etc/logrotate.d/*</pre>
+    Verify that every <tt>create</tt> directive that applies to log files under
+    <tt>/var/log/</tt>, other than <tt>wtmp</tt>, <tt>btmp</tt>, <tt>lastlog</tt>
+    and the files in <tt>/var/log/apt/</tt>, has mode <tt>0640</tt> or more
+    restrictive.
+
+fixtext: |-
+    Edit the <tt>create</tt> directives in <tt>/etc/logrotate.conf</tt> and in
+    the files in <tt>/etc/logrotate.d/</tt> that apply to log files under
+    <tt>/var/log/</tt>, so that their mode is <tt>0640</tt> or more restrictive:
+    <pre>create 0640 root root</pre>
