@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Union
 import ssg.controls
 
 from .catalog import NIST_FAMILIES
-from .frameworks import Framework
+from .frameworks import Framework, effective_levels
 from .schema import GEMARA_VERSION
 
 BASELINES = ["low", "moderate", "high"]
@@ -288,9 +288,9 @@ class GenericGuidanceCatalogBuilder:
         self.framework = framework
         self.guidance_id = guidance_id or framework.guidance_id()
         self.version = version or framework.version_label
-        self._levels = [
-            (lv.id, list(lv.inherits_from or [])) for lv in policy.levels
-        ] or [("all", [])]
+        # Declared levels plus any a control references but the file never
+        # declares, so a guideline's applicability always resolves to a group.
+        self._levels = effective_levels(policy)
 
     def _metadata(self) -> Dict[str, Any]:
         return {

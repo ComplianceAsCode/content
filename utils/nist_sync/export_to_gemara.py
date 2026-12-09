@@ -63,7 +63,7 @@ from gemara.guidance import (
     GemaraGuidanceCatalogBuilder,
     GenericGuidanceCatalogBuilder,
 )
-from gemara.builddata import BuildData
+from gemara.builddata import BuildData, ensure_rule_variable_mapping
 from gemara.mapping import GemaraMappingBuilder
 from gemara.policy import product_full_name
 from gemara.profiles import (
@@ -562,36 +562,6 @@ def export_product(
 # profiles mode — translate every shipped profile into a Gemara Policy
 # ---------------------------------------------------------------------------
 
-def ensure_rule_variable_mapping(product: str, build_dir: Path, repo_root: Path) -> None:
-    """Generate build/<product>/rule_variable_mapping.json if it is absent.
-
-    A ``--datastream`` build does not emit this file, but the profile export
-    needs it to pair variables through each rule's actual check dependencies
-    (OVAL/templates), not raw rule.yml text. Build it from the already-present
-    built OVAL. Best-effort: on failure the pairing falls back to text matching.
-    """
-    out = build_dir / product / "rule_variable_mapping.json"
-    if out.exists():
-        return
-    script_dir = repo_root / "build-scripts"
-    try:
-        sys.path.insert(0, str(script_dir))
-        import extract_rule_variable_mapping as ervm  # noqa: E402
-    except Exception as exc:
-        sys.stderr.write(
-            f"  [WARN] cannot load rule-variable mapping extractor: {exc}\n"
-        )
-        return
-    try:
-        mapping, _errors = ervm.build_rule_variable_mapping(product, build_dir)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(mapping, indent=2, sort_keys=True), encoding="utf-8")
-    except Exception as exc:
-        sys.stderr.write(
-            f"  [WARN] could not build rule-variable mapping for {product}: {exc}\n"
-        )
-
-
 def catalog_requirement_ids(catalog: Dict[str, Any]) -> set:
     """Collect every assessment-requirement id a catalog provides."""
     ids: set = set()
@@ -970,6 +940,19 @@ def export_profiles_for_product(
                 merge_catalogs(product, resolved, source_catalogs, uncovered)
             ]
 
+        bundle_stem = f"{sanitize_id(product)}-{sanitize_id(resolved.name)}"
+
+        # A subset run (--profiles) reuses an output directory that may still
+        # hold this profile's outputs from an earlier run, possibly under a
+        # different catalog layout (e.g. a merged per-profile catalog it no
+        # longer needs). Drop the profile's own previous outputs before
+        # rewriting them. Shared catalogs are overwritten when rewritten and
+        # other profiles' files are never touched.
+        if bundle_stem not in written_catalogs:
+            (catalogs_dir / f"{bundle_stem}-catalog.yaml").unlink(missing_ok=True)
+        (policies_dir / f"{bundle_stem}-policy.yaml").unlink(missing_ok=True)
+        (bundles_dir / f"{bundle_stem}.yaml").unlink(missing_ok=True)
+
         for catalog in unique_catalogs:
             write_catalog_once(catalog)
 
@@ -989,7 +972,6 @@ def export_profiles_for_product(
                 for e in errs:
                     sys.stderr.write(f"    - {e}\n")
 
-        bundle_stem = f"{sanitize_id(product)}-{sanitize_id(resolved.name)}"
         write_yaml(policy, policies_dir / f"{bundle_stem}-policy.yaml")
         write_yaml(
             {"layers": [

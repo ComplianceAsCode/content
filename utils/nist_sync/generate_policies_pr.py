@@ -49,7 +49,7 @@ _SCRIPT_DIR = Path(__file__).parent
 _REPO_ROOT = _SCRIPT_DIR.parent.parent
 
 sys.path.insert(0, str(_SCRIPT_DIR))
-from gemara.builddata import BuildData  # noqa: E402
+from gemara.builddata import BuildData, ensure_rule_variable_mapping  # noqa: E402
 from gemara.frameworks import Framework, get_framework, known_frameworks  # noqa: E402
 from gemara.policy import extract_rules_from_catalog, generate_policy  # noqa: E402
 from gemara.schema import validate_policy  # noqa: E402
@@ -105,6 +105,21 @@ def stage_product(
     catalog = load_yaml(catalog_path)
     catalog_id = catalog["metadata"]["id"]
     version = catalog["metadata"].get("version") or None
+
+    # Consistency: the export in gemara_dir must belong to the framework being
+    # staged. Both frameworks write to the same build/gemara/<product>/ paths,
+    # so staging cis right after a stig export would otherwise copy STIG
+    # artifacts into CIS filenames (catalog id, guidance id, mapping-ref and
+    # split-catalog names would all disagree with the staged file names).
+    if catalog_id != pid:
+        sys.stderr.write(
+            f"ERROR: {catalog_path} holds a {catalog_id!r} export, but staging "
+            f"{pid!r}. Re-run the export for this framework first:\n"
+            f"  python3 utils/nist_sync/export_to_gemara.py "
+            f"--framework {_fw_cli_name(framework)} --products {product}\n"
+        )
+        return False
+
     rules_with_controls = extract_rules_from_catalog(
         catalog, product=product, build_data=build_data
     )
@@ -131,6 +146,18 @@ def stage_product(
         per_product_guidance = gemara_dir / product / "guidance_catalog.yaml"
         if per_product_guidance.exists():
             guidance_id = f"{framework.key}-{product}-guidance"
+            staged_guidance = load_yaml(per_product_guidance)
+            staged_guidance_id = (staged_guidance.get("metadata") or {}).get("id")
+            if staged_guidance_id != guidance_id:
+                sys.stderr.write(
+                    f"ERROR: {per_product_guidance} holds a "
+                    f"{staged_guidance_id!r} guidance catalog, but staging "
+                    f"{guidance_id!r}. Re-run the export for this framework "
+                    f"first:\n"
+                    f"  python3 utils/nist_sync/export_to_gemara.py "
+                    f"--framework {_fw_cli_name(framework)} --products {product}\n"
+                )
+                return False
             guidance_dir.mkdir(parents=True, exist_ok=True)
             guidance_dest = guidance_dir / f"{guidance_id}.yaml"
             shutil.copy2(per_product_guidance, guidance_dest)
@@ -165,6 +192,19 @@ def stage_product(
         split_dir = catalogs_dir / framework.key / product / f"{framework.key}-{product}"
         split_dir.mkdir(parents=True, exist_ok=True)
         fam_files = sorted(by_group_dir.glob("*.yaml"))
+        # Split catalogs are named "<framework.key>-<product>-<group>-catalog.yaml"
+        # by the export; anything else means the tree belongs to another framework.
+        expected_prefix = f"{framework.key}-{product}-"
+        foreign = [f.name for f in fam_files if not f.name.startswith(expected_prefix)]
+        if foreign:
+            sys.stderr.write(
+                f"ERROR: {by_group_dir} holds split catalogs from another "
+                f"framework (e.g. {foreign[0]}), but staging {pid!r}. Re-run "
+                f"the export for this framework first:\n"
+                f"  python3 utils/nist_sync/export_to_gemara.py "
+                f"--framework {_fw_cli_name(framework)} --products {product}\n"
+            )
+            return False
         for fam_file in fam_files:
             shutil.copy2(fam_file, split_dir / fam_file.name)
         print(f"  [{product.upper()}] Split catalogs: {split_dir.relative_to(output_dir)}/ ({len(fam_files)} files)")
@@ -199,6 +239,18 @@ def stage_guidance(gemara_dir: Path, output_dir: Path, framework: Framework) -> 
     if not guidance_path.exists():
         print("  [GUIDANCE] Not found — bundles will omit the guidance layer")
         return False
+
+    shared_guidance = load_yaml(guidance_path)
+    shared_guidance_id = (shared_guidance.get("metadata") or {}).get("id")
+    if shared_guidance_id != framework.guidance_id():
+        sys.stderr.write(
+            f"ERROR: {guidance_path} holds a {shared_guidance_id!r} guidance "
+            f"catalog, but staging {framework.guidance_id()!r}. Re-run the "
+            f"export for this framework first:\n"
+            f"  python3 utils/nist_sync/export_to_gemara.py "
+            f"--framework {_fw_cli_name(framework)} --products <products>\n"
+        )
+        sys.exit(1)
 
     guidance_dir = output_dir / "governance" / "guidance"
     guidance_dir.mkdir(parents=True, exist_ok=True)
@@ -391,6 +443,10 @@ def main() -> None:
 
     all_ok = True
     for product in products:
+        # The rule-variable mapping is a full-build artifact; a --datastream
+        # build does not emit it. Create it on demand so variable pairing uses
+        # the rules' actual check dependencies instead of rule.yml text only.
+        ensure_rule_variable_mapping(product, args.build_dir)
         ok = stage_product(
             product, gemara_dir, output_dir, framework, has_guidance,
             build_data=BuildData(product, args.build_dir),

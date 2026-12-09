@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import ssg.controls
 
 from .builddata import is_rule_attribute_assignment
-from .frameworks import NIST_FAMILIES, Framework, NistFramework
+from .frameworks import NIST_FAMILIES, Framework, NistFramework, effective_levels
 from .schema import GEMARA_VERSION
 from .status_map import map_state
 
@@ -91,12 +91,12 @@ class GemaraCatalogBuilder:
         # else the framework default ("Revision 5" for NIST, "" otherwise).
         self.version = version or self.framework.version_label
         self._oscal_index = _build_oscal_index(oscal_catalog)
-        # Normalize levels to (level_id, inherits_from) pairs.  Control files
-        # with no 'levels:' block get a single synthetic 'all' baseline so the
-        # non-empty applicability constraint still holds.
-        self._levels = [
-            (lv.id, list(lv.inherits_from or [])) for lv in policy.levels
-        ] or [("all", [])]
+        # Normalize levels to (level_id, inherits_from) pairs: the declared
+        # levels plus any a control references but the file never declares, so
+        # every emitted applicability reference resolves. Control files with no
+        # 'levels:' block get a single synthetic 'all' baseline so the non-empty
+        # applicability constraint still holds.
+        self._levels = effective_levels(policy)
         self._all_baselines = [lid for lid, _ in self._levels]
 
     # -- metadata -----------------------------------------------------------

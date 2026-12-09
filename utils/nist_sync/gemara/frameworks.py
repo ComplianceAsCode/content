@@ -35,7 +35,27 @@ Naming / versioning convention:
 """
 
 import re
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+
+def effective_levels(policy: Any) -> List[Tuple[str, List[str]]]:
+    """Return the ``(level_id, inherits_from)`` pairs a catalog must declare.
+
+    Starts from the control file's declared ``levels:``, then appends any level a
+    control references but the file never declares (with no inheritance). Every
+    ``applicability`` reference a builder emits therefore resolves to a declared
+    applicability-group instead of dangling, and nothing is silently dropped.
+    Control files with no levels at all get one synthetic ``all`` baseline so the
+    non-empty applicability constraint still holds.
+    """
+    levels = [(lv.id, list(lv.inherits_from or [])) for lv in policy.levels]
+    declared = {level_id for level_id, _ in levels}
+    for ctrl in policy.controls:
+        for level_id in ctrl.levels or []:
+            if level_id not in declared:
+                declared.add(level_id)
+                levels.append((level_id, []))
+    return levels or [("all", [])]
 
 
 def product_display(product: str) -> str:
