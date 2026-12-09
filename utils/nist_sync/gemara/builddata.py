@@ -18,10 +18,14 @@ Nothing here is required for a control-file-only export; when the artifacts are
 absent the helpers degrade to the raw values.
 """
 
+import importlib.util
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _to_str(value: Any) -> str:
@@ -88,8 +92,10 @@ class BuildData:
         """Map a profile selector to the value the check uses.
 
         ``var_password_pam_ucredit=1`` -> ``-1``; ``var_accounts_tmout=10_min``
-        -> ``600``. Returns the selector unchanged when it cannot be resolved
-        (missing definition, or the selector already is the value).
+        -> ``600``. A selector that is not an option key is returned unchanged:
+        it is a literal value (profiles may set a variable directly, e.g. a
+        regex or a number the variable accepts), as is a variable with no
+        definition in the build.
         """
         definition = self.variable_definitions().get(var_name)
         if not isinstance(definition, dict):
@@ -99,10 +105,6 @@ class BuildData:
             return selector
         if selector in options:
             return _to_str(options[selector])
-        # Some profiles use the value directly rather than the option key.
-        for value in options.values():
-            if _to_str(value) == selector:
-                return selector
         return selector
 
     # -- rule -> variables --------------------------------------------------
@@ -164,3 +166,86 @@ class BuildData:
         for profile in profiles:
             rules.extend(getattr(profile, "rules", []) or [])
         return list(dict.fromkeys(rules))
+
+
+def _load_extractor(repo_root: Path) -> Any:
+    """Load build-scripts/extract_rule_variable_mapping.py by file path.
+
+    Loaded under a private module name instead of putting ``build-scripts`` on
+    ``sys.path``: that directory holds generically named modules that would
+    otherwise be importable (and could shadow other imports) for the rest of the
+    process. The extractor only uses the standard library.
+    """
+    path = repo_root / "build-scripts" / "extract_rule_variable_mapping.py"
+    spec = importlib.util.spec_from_file_location(
+        "_cac_extract_rule_variable_mapping", path
+    )
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _mapping_is_stale(out: Path, product_dir: Path) -> bool:
+    """True if any OVAL input of the mapping is newer than the mapping itself.
+
+    The mapping is derived from ``checks/oval`` and ``checks_from_templates/oval``.
+    ``build_product`` wipes ``build/`` so a normal rebuild never leaves a stale
+    one, but an incremental ``make`` inside an existing build directory can
+    rebuild the OVAL without regenerating the mapping. Reusing it would attach
+    variables to the wrong rules without any error.
+    """
+    mapping_mtime = out.stat().st_mtime
+    for sub in ("checks/oval", "checks_from_templates/oval"):
+        directory = product_dir / sub
+        if not directory.is_dir():
+            continue
+        for oval_file in directory.glob("*.xml"):
+            if oval_file.stat().st_mtime > mapping_mtime:
+                return True
+    return False
+
+
+def ensure_rule_variable_mapping(
+    product: str, build_dir: Path, repo_root: Optional[Path] = None
+) -> None:
+    """Make sure ``build/<product>/rule_variable_mapping.json`` exists and is fresh.
+
+    The mapping is a build artifact (CMake target
+    ``generate-<product>-rule-variable-mapping``), but a ``--datastream`` build
+    only builds the data-stream target and does not emit it. Both the profiles
+    export and the complytime-policies staging need it to pair variables through
+    each rule's actual check dependencies (OVAL/templates) rather than raw
+    ``rule.yml`` text, so generate it on demand from the already-built OVAL —
+    and regenerate it if the OVAL it was derived from has been rebuilt since.
+    Best-effort: on failure the pairing falls back to text matching.
+    """
+    build_dir = Path(build_dir)
+    repo_root = Path(repo_root) if repo_root is not None else _REPO_ROOT
+    out = build_dir / product / "rule_variable_mapping.json"
+    product_dir = build_dir / product
+    if not any(
+        (product_dir / sub).is_dir()
+        for sub in ("checks/oval", "checks_from_templates/oval")
+    ):
+        # Product not built: there is no OVAL to derive a mapping from, and an
+        # empty file would just masquerade as a real (empty) build artifact.
+        return
+    if out.exists() and not _mapping_is_stale(out, product_dir):
+        return
+    try:
+        ervm = _load_extractor(repo_root)
+    except Exception as exc:  # noqa: BLE001 - degrade to text matching
+        sys.stderr.write(
+            f"  [WARN] cannot load rule-variable mapping extractor: {exc}\n"
+        )
+        return
+    try:
+        mapping, _errors = ervm.build_rule_variable_mapping(product, build_dir)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(mapping, indent=2, sort_keys=True), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 - degrade to text matching
+        sys.stderr.write(
+            f"  [WARN] could not build rule-variable mapping for {product}: {exc}\n"
+        )

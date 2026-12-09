@@ -276,6 +276,52 @@ def test_hidden_profiles(r: Result) -> None:
             f"hidden profiles not exported ({len(hidden)} hidden; leaked={leaked})")
 
 
+def test_subset_run_cleans_own_outputs(r: Result) -> None:
+    """A --profiles subset run must not leave a profile's old outputs behind.
+
+    The output directory is reused between runs. If a profile used to need a
+    merged per-profile catalog and no longer does, that catalog (plus the old
+    policy and bundle) used to linger and get staged next to the new ones.
+    """
+    build_dir = _REPO_ROOT / "build"
+    if not (build_dir / "rhel9" / "profiles" / "stig.profile").exists():
+        print("\n[SKIP] subset-run cleanup check: rhel9 not built")
+        return
+
+    print("\n[6] Subset run drops the profile's own stale outputs")
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        catalogs = out / "governance" / "catalogs"
+        policies = out / "governance" / "policies"
+        bundles = out / "bundles"
+        for directory in (catalogs, policies, bundles):
+            directory.mkdir(parents=True)
+        # stig uses the shared stig-rhel9 catalog, so a per-profile merged
+        # rhel9-stig catalog can only be left over from an older layout.
+        stale_catalog = catalogs / "rhel9-stig-catalog.yaml"
+        stale_policy = policies / "rhel9-stig-policy.yaml"
+        stale_bundle = bundles / "rhel9-stig.yaml"
+        bystander = policies / "rhel9-unrelated-policy.yaml"
+        for stale in (stale_catalog, stale_policy, stale_bundle):
+            stale.write_text("stale", encoding="utf-8")
+        bystander.write_text("keep", encoding="utf-8")
+
+        export_profiles_for_product(
+            "rhel9", _REPO_ROOT, build_dir, out,
+            profiles_want={"stig"}, skip=set(), validate=False, verbose=False,
+        )
+
+        r.check(not stale_catalog.exists(),
+                "stale per-profile catalog from an older layout is removed")
+        r.check(stale_policy.read_text(encoding="utf-8") != "stale",
+                "stale policy is rewritten")
+        bundle_text = stale_bundle.read_text(encoding="utf-8")
+        r.check(bundle_text != "stale" and "rhel9-stig-catalog" not in bundle_text,
+                "stale bundle is rewritten and no longer references the old catalog")
+        r.check(bystander.read_text(encoding="utf-8") == "keep",
+                "another profile's files are left untouched")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--product", default="rhel9")
@@ -292,6 +338,7 @@ def main() -> None:
         test_profile(args.product, profile_name, args.expect_var,
                      args.unselected_rule, r)
     test_hidden_profiles(r)
+    test_subset_run_cleans_own_outputs(r)
 
     print("\n" + "=" * 56)
     print(f"SUMMARY: {'FAILED' if r.failed else 'OK'} ({r.failed} failed)")

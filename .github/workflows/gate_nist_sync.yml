@@ -22,6 +22,18 @@ on:
       - 'products/rhel8/controls/nist_800_53/**'
       - 'products/rhel9/controls/nist_800_53/**'
       - 'products/rhel10/controls/nist_800_53/**'
+      # Control files and profiles feed both export modes; a change there can
+      # break the Gemara output even when utils/nist_sync is untouched.
+      - 'controls/**'
+      - 'products/rhel9/controls/**'
+      - 'products/rhel9/profiles/**'
+      - 'products/fedora/controls/**'
+      - 'products/fedora/profiles/**'
+      # The exporters import ssg.controls/ssg.yaml directly and generate the
+      # rule-variable mapping with this build script when a --datastream build
+      # did not emit it.
+      - 'ssg/**'
+      - 'build-scripts/extract_rule_variable_mapping.py'
       - '.github/workflows/gate_nist_sync.yml'
   pull_request:
     branches: ['master', 'stabilization*']
@@ -54,7 +66,10 @@ jobs:
             python3-jinja2 \
             python3-pyyaml \
             python3-setuptools \
-            curl
+            curl \
+            cmake \
+            make \
+            openscap-utils
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
@@ -78,13 +93,24 @@ jobs:
             utils/nist_sync/export_to_gemara.py \
             utils/nist_sync/generate_complyctl_bundle.py \
             utils/nist_sync/generate_policies_pr.py \
-            utils/nist_sync/test_gemara_export.py; do
+            utils/nist_sync/test_gemara_export.py \
+            utils/nist_sync/test_gemara_frameworks.py \
+            utils/nist_sync/test_gemara_profiles.py \
+            utils/nist_sync/test_gemara_end_to_end.py; do
             echo "Importing ${script}"
             python3 "${script}" --help >/dev/null
           done
 
       - name: Download OSCAL catalog
         run: python3 utils/nist_sync/download_oscal.py
+
+      # Profiles mode reads the build-resolved profiles, compiled control files
+      # and variable definitions, so the gate needs a real build. A --datastream
+      # build deliberately does NOT emit rule_variable_mapping.json, which also
+      # exercises the exporters' generate-it-on-demand path.
+      # Must run before any step that writes into build/ (build_product wipes it).
+      - name: Build products (data stream only)
+        run: ./build_product rhel9 fedora --datastream
 
       - name: Export NIST 800-53 controls to Gemara format
         shell: bash
@@ -134,3 +160,30 @@ jobs:
             --products "$PRODUCTS" \
             --gemara-dir "$GEMARA_DIR" \
             --output-dir /tmp/policies-staging
+
+      - name: Run the framework test suite (non-NIST control-file mode)
+        run: |
+          python3 utils/nist_sync/test_gemara_frameworks.py \
+            --framework stig --product rhel9
+          python3 utils/nist_sync/test_gemara_frameworks.py \
+            --framework cis --product rhel9
+
+      - name: Run the profile-driven test suite
+        run: |
+          # rhel9 defaults to stig, ospp, bsi and cui_enhanced (multi-catalog,
+          # extends-chain and merged-catalog paths) plus the hidden-profile check.
+          python3 utils/nist_sync/test_gemara_profiles.py --product rhel9
+          # fedora exercises the frameworkless shared-catalog path.
+          python3 utils/nist_sync/test_gemara_profiles.py \
+            --product fedora --profile ospp \
+            --unselected-rule nonexistent --expect-var var_selinux_state
+
+      - name: Run the end-to-end pipeline test
+        run: |
+          # Exports every shipped profile of both products with the real
+          # exporters and audits the generated trees: plan coverage, unique
+          # requirement ids, resolved variable values, hidden profiles,
+          # staging consistency (including the cross-framework refusal), and
+          # CUE validation when cue is available.
+          python3 utils/nist_sync/test_gemara_end_to_end.py \
+            --products rhel9,fedora

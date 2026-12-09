@@ -81,6 +81,168 @@ class TestResult:
             self.fail(fail_msg)
 
 
+def test_undeclared_levels_resolve(result: TestResult) -> None:
+    """A control may name a level its control file never declares.
+
+    The catalog and guidance builders used to emit that level in a control's
+    ``applicability`` without declaring an applicability-group for it, leaving a
+    dangling reference (only caught when --validate was passed). Both builders
+    now declare every level a control references.
+    """
+    from types import SimpleNamespace
+
+    from gemara.catalog import GemaraCatalogBuilder
+    from gemara.frameworks import get_framework
+    from gemara.guidance import GenericGuidanceCatalogBuilder
+    from gemara.schema import validate_catalog, validate_guidance
+
+    def control(cid, levels):
+        return SimpleNamespace(
+            id=cid, title=f"Control {cid}", rules=["accounts_tmout"], status="automated",
+            levels=levels, description="", rationale="",
+        )
+
+    policy = SimpleNamespace(
+        title="Demo",
+        levels=[SimpleNamespace(id="low", inherits_from=[])],  # 'ghost' is not declared
+        controls=[control("c-1", ["low"]), control("c-2", ["ghost"])],
+    )
+    fw = get_framework("stig")
+
+    catalog = GemaraCatalogBuilder("rhel9", policy, framework=fw).build()
+    groups = {g["id"] for g in catalog["metadata"]["applicability-groups"]}
+    result.check(
+        "rhel9-ghost" in groups and not validate_catalog(catalog),
+        "catalog declares a level a control references but the file does not",
+        f"groups={sorted(groups)} errors={validate_catalog(catalog)}",
+    )
+
+    guidance = GenericGuidanceCatalogBuilder(policy, fw, guidance_id="demo-guidance").build()
+    gids = {g["id"] for g in guidance["metadata"]["applicability-groups"]}
+    result.check(
+        "ghost" in gids and not validate_guidance(guidance),
+        "guidance declares a level a control references but the file does not",
+        f"groups={sorted(gids)} errors={validate_guidance(guidance)}",
+    )
+
+
+def test_rule_variable_mapping_lifecycle(result: TestResult) -> None:
+    """ensure_rule_variable_mapping: no-op when unbuilt, regenerate when stale.
+
+    Uses a throwaway build tree with two tiny OVAL files, so it needs no real
+    build and runs in every environment.
+    """
+    import os
+    import tempfile
+
+    from gemara.builddata import ensure_rule_variable_mapping
+
+    path_before = list(sys.path)
+    with tempfile.TemporaryDirectory() as tmp:
+        build = Path(tmp)
+
+        # 1. Unbuilt product: nothing to derive from, so nothing may be written.
+        ensure_rule_variable_mapping("rhel9", build, _REPO_ROOT)
+        result.check(
+            not (build / "rhel9").exists(),
+            "unbuilt product: no mapping (and no directory) is fabricated",
+            "an empty mapping/dir was created for an unbuilt product",
+        )
+
+        # 2. Built product, no mapping yet: it is generated on demand.
+        oval_dir = build / "rhel9" / "checks" / "oval"
+        oval_dir.mkdir(parents=True)
+        (oval_dir / "demo_rule.xml").write_text(
+            '<def-group xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5">'
+            '<definitions><definition id="oval:ssg-demo_rule:def:1"/></definitions>'
+            "</def-group>",
+            encoding="utf-8",
+        )
+        mapping = build / "rhel9" / "rule_variable_mapping.json"
+        ensure_rule_variable_mapping("rhel9", build, _REPO_ROOT)
+        result.check(mapping.exists(), "built product: mapping generated on demand",
+                     "mapping was not generated for a built product")
+
+        # 3. Fresh mapping is left alone (not rewritten).
+        mapping.write_text('{"sentinel": ["var_x"]}', encoding="utf-8")
+        future = (oval_dir / "demo_rule.xml").stat().st_mtime + 100
+        os.utime(mapping, (future, future))
+        ensure_rule_variable_mapping("rhel9", build, _REPO_ROOT)
+        result.check(
+            mapping.read_text(encoding="utf-8") == '{"sentinel": ["var_x"]}',
+            "fresh mapping is reused, not regenerated",
+            "a fresh mapping was overwritten",
+        )
+
+        # 4. Mapping older than its OVAL input is regenerated.
+        old = (oval_dir / "demo_rule.xml").stat().st_mtime - 100
+        os.utime(mapping, (old, old))
+        ensure_rule_variable_mapping("rhel9", build, _REPO_ROOT)
+        result.check(
+            "sentinel" not in mapping.read_text(encoding="utf-8"),
+            "stale mapping (older than its OVAL) is regenerated",
+            "a stale mapping was reused",
+        )
+
+    # 5. Loading the extractor must not leave build-scripts on sys.path.
+    result.check(
+        sys.path == path_before,
+        "sys.path is not modified by ensure_rule_variable_mapping",
+        f"sys.path gained: {[p for p in sys.path if p not in path_before]}",
+    )
+
+
+def test_staging_consistency(result: TestResult) -> None:
+    """generate_policies_pr.py must refuse to stage one framework's export as
+    another.
+
+    Both frameworks write to the same build/gemara/<product>/ paths, so staging
+    cis right after a stig export used to copy STIG artifacts into CIS file
+    names (guidance id, catalog id, mapping-ref and split-catalog names all
+    disagreed with the staged names).
+    """
+    import tempfile
+
+    import generate_policies_pr as gpp
+    from export_to_gemara import export_product
+    from gemara.frameworks import get_framework
+
+    stig = get_framework("stig")
+    cis = get_framework("cis")
+    with tempfile.TemporaryDirectory() as tmp:
+        gemara_dir = Path(tmp) / "gemara"
+        export_product(
+            "rhel9", _REPO_ROOT, None, gemara_dir,
+            include_mapping=False, include_guidance=True, validate=False,
+            gemara_schema=None, verbose=False, framework=stig,
+        )
+
+        ok_out = Path(tmp) / "stage-ok"
+        ok = gpp.stage_product("rhel9", gemara_dir, ok_out, stig, False)
+        result.check(ok, "staging the same framework succeeds",
+                     "staging the same framework failed")
+        staged_guidance = ok_out / "governance" / "guidance" / "stig-rhel9-guidance.yaml"
+        guidance_ok = (
+            staged_guidance.exists()
+            and load_yaml(staged_guidance)["metadata"]["id"] == "stig-rhel9-guidance"
+        )
+        result.check(guidance_ok,
+                     "staged guidance id matches the staged framework",
+                     "staged guidance id does not match the staged framework")
+
+        bad_out = Path(tmp) / "stage-bad"
+        bad = gpp.stage_product("rhel9", gemara_dir, bad_out, cis, False)
+        result.check(not bad, "staging a different framework is refused",
+                     "staging a different framework was not refused")
+        leaked = (
+            list((bad_out / "governance").rglob("*.yaml"))
+            if (bad_out / "governance").exists() else []
+        )
+        result.check(not leaked,
+                     f"no mismatched artifacts staged on refusal ({len(leaked)})",
+                     f"{len(leaked)} mismatched artifacts staged on refusal")
+
+
 def test_yaml_serialization(result: TestResult) -> None:
     """Keep generated YAML compatible with the shared yamllint defaults."""
     yaml = configure_yaml(YAML())
@@ -822,6 +984,9 @@ def main() -> None:
     test_validate_policy_catches_errors(validation_result)
     test_policy_parameters_from_variables(validation_result)
     test_control_file_values_and_overrides(validation_result)
+    test_undeclared_levels_resolve(validation_result)
+    test_rule_variable_mapping_lifecycle(validation_result)
+    test_staging_consistency(validation_result)
     all_passed += len(validation_result.passed)
     all_failed += len(validation_result.failed)
 
