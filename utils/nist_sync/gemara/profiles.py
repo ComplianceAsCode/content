@@ -51,6 +51,9 @@ class ResolvedProfile:
         self.policies: List[str] = list(data.get("policies") or [])
         self.scanner_type = data.get("scanner_type")
         self.hidden = bool(data.get("hidden"))
+        # Set on the throw-away profile `build_product --rule-id` generates to
+        # build a single rule; the regular data stream does not ship it.
+        self.single_rule_profile = bool(data.get("single_rule_profile"))
         meta = data.get("metadata") or {}
         self.version: str = str(meta.get("version") or "")
         rules: List[str] = []
@@ -74,6 +77,24 @@ class ResolvedProfile:
         self.rules: List[str] = list(dict.fromkeys(rules))
         self.variables: List[Tuple[str, str]] = variables
         self.overrides: List[str] = overrides
+
+    def skip_reason(self, skip_names: Optional[Any] = None) -> Optional[str]:
+        """Why this profile is not exported as a Policy, or ``None`` if it is.
+
+        The single definition of "exportable": the exporter, the request
+        validation and the tests all use it, so they cannot drift apart.
+        """
+        if skip_names and self.name in skip_names:
+            return "excluded by name (not a scan profile)"
+        if self.scanner_type:
+            return f"scanner_type {self.scanner_type!r} (not an XCCDF profile)"
+        if self.hidden:
+            return "hidden: not shipped in the data stream"
+        if self.single_rule_profile:
+            return "single-rule build profile: not shipped in the data stream"
+        if not self.rules:
+            return "selects no rules"
+        return None
 
 
 def read_resolved_profile(path: Path) -> ResolvedProfile:

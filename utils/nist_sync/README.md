@@ -353,9 +353,56 @@ identical for every framework. Only the **ControlCatalog's identity** differs:
 | version | fixed `Revision 5` | the control file's `version:` (e.g. `V2R9`) |
 | guidance | shared, from OSCAL | synthesized per product from the control file |
 
-See `docs/research/gemara_profile_tailoring_conventions.md` for the full
-rationale (Gemara has no "profile"/"tailoring" type; a CaC profile = Policy +
-ControlCatalog + Guidance bundle).
+Gemara has no "profile" or "tailoring" type: a ComplianceAsCode profile maps to
+a **Policy** that imports a **ControlCatalog** (and optionally a
+GuidanceCatalog), shipped together as one OCI bundle.
+
+### Profiles mode
+
+`--mode profiles` exports one Policy **per shipped profile** instead of one per
+control file. It reads the profiles the build resolved
+(`build/<product>/profiles/*.profile`, with `extends`, unselects and `var=value`
+overrides already applied), so build first:
+
+```bash
+./build_product rhel8 rhel9 rhel10 fedora --datastream
+python3 utils/nist_sync/export_to_gemara.py --mode profiles \
+    --products rhel8,rhel9,rhel10,fedora --validate
+```
+
+- A profile's rules become the Policy's assessment plans; its variables become
+  plan `parameters`, carrying the **resolved value** (`var_password_pam_ucredit=1`
+  is exported as `-1`), paired with the rules whose check or remediation uses
+  them.
+- Each Policy imports the catalog(s) of the control file(s) it is built from,
+  following `extends` (`cui_enhanced` -> `cui`). A profile that needs more than
+  one source, or selects rules outside its control file, imports one merged,
+  de-duplicated catalog, because complyctl rejects a bundle that declares the
+  same requirement id twice.
+- Hidden, CEL, single-rule and empty profiles are not exported.
+- The output directory belongs to the exporter: a full run replaces
+  `governance/` and `bundles/`, so give it a directory of its own and export all
+  products in one invocation. An invalid request (empty or unbuilt product,
+  unknown or unexportable `--profiles` name) fails before anything is removed.
+- `--profiles a,b` regenerates just those profiles, plus any that share a catalog
+  with them so the tree stays consistent.
+
+### Staging requirements
+
+`generate_policies_pr.py` needs the product's build (`./build_product <product>
+--datastream`) for two reasons:
+
+- a control file's `var=value` names an option key (`15_min`), while the scanner
+  needs the value the check uses (`900`). Without the build the raw key would be
+  published, so staging refuses unless `--allow-unresolved-values` is given;
+- plans for rules the product's data stream does not ship cannot be scanned, so
+  they are dropped (and listed) when the data stream is available.
+
+The rule-variable mapping (`build/<product>/rule_variable_mapping.json`) is a
+full-build artifact that `--datastream` does not emit; both scripts generate it
+on demand from the built OVAL and fail rather than continue with a partial one.
+Staging also refuses an export that belongs to a different framework than the
+one being staged.
 
 ### Tests
 
@@ -365,7 +412,17 @@ python3 utils/nist_sync/test_gemara_export.py --products rhel9
 
 # Framework abstraction (builds straight from the control file; no export needed)
 python3 utils/nist_sync/test_gemara_frameworks.py --framework stig --product rhel9
+
+# Profiles mode (needs ./build_product rhel9 --datastream)
+python3 utils/nist_sync/test_gemara_profiles.py --product rhel9
+
+# Whole pipeline over every shipped profile: plan coverage, unique requirement
+# ids, resolved values, hidden profiles, staging consistency, CUE (if installed)
+python3 utils/nist_sync/test_gemara_end_to_end.py --products rhel8,rhel9,rhel10,fedora
 ```
+
+`.github/workflows/gate_nist_sync.yml` builds all four products and runs every
+suite above on pull requests.
 
 ## References
 

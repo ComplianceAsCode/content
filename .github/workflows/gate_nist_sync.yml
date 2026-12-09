@@ -25,8 +25,12 @@ on:
       # Control files and profiles feed both export modes; a change there can
       # break the Gemara output even when utils/nist_sync is untouched.
       - 'controls/**'
+      - 'products/rhel8/controls/**'
+      - 'products/rhel8/profiles/**'
       - 'products/rhel9/controls/**'
       - 'products/rhel9/profiles/**'
+      - 'products/rhel10/controls/**'
+      - 'products/rhel10/profiles/**'
       - 'products/fedora/controls/**'
       - 'products/fedora/profiles/**'
       # The exporters import ssg.controls/ssg.yaml directly and generate the
@@ -105,12 +109,15 @@ jobs:
         run: python3 utils/nist_sync/download_oscal.py
 
       # Profiles mode reads the build-resolved profiles, compiled control files
-      # and variable definitions, so the gate needs a real build. A --datastream
-      # build deliberately does NOT emit rule_variable_mapping.json, which also
-      # exercises the exporters' generate-it-on-demand path.
+      # and variable definitions, so the gate needs a real build of EVERY
+      # product it audits or stages: a product without one cannot resolve
+      # variable option keys to their values (staging refuses it).
+      # A --datastream build deliberately does NOT emit
+      # rule_variable_mapping.json, which also exercises the exporters'
+      # generate-it-on-demand path.
       # Must run before any step that writes into build/ (build_product wipes it).
       - name: Build products (data stream only)
-        run: ./build_product rhel9 fedora --datastream
+        run: ./build_product rhel8 rhel9 rhel10 fedora --datastream
 
       - name: Export NIST 800-53 controls to Gemara format
         shell: bash
@@ -186,4 +193,4 @@ jobs:
           # staging consistency (including the cross-framework refusal), and
           # CUE validation when cue is available.
           python3 utils/nist_sync/test_gemara_end_to_end.py \
-            --products rhel9,fedora
+            --products rhel8,rhel9,rhel10,fedora

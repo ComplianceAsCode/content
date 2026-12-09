@@ -16,6 +16,7 @@ Usage:
 
 import argparse
 import io
+import json
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
@@ -126,6 +127,375 @@ def test_undeclared_levels_resolve(result: TestResult) -> None:
     )
 
 
+def _fake_control(cid, rules, levels, description=""):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        id=cid, title=f"Control {cid}", rules=rules, status="automated",
+        levels=levels, description=description, rationale="",
+    )
+
+
+def _fake_policy(controls, levels=("low",)):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        title="Demo",
+        levels=[SimpleNamespace(id=lv, inherits_from=[]) for lv in levels],
+        controls=controls,
+    )
+
+
+def test_variable_values_stay_with_their_control(result: TestResult) -> None:
+    """A variable set to different values by different controls keeps each value.
+
+    ISM sets the minimum password length to 14, 17 and 20 for its three levels.
+    Keying every requirement by the variable name kept only the first value and
+    told all levels 14. The same value shared by several controls still shares
+    one requirement.
+    """
+    from gemara.catalog import VARIABLE_TEXT_RE, GemaraCatalogBuilder
+    from gemara.frameworks import get_framework
+
+    policy = _fake_policy([
+        _fake_control("base", ["accounts_tmout", "var_minlen=14"], ["low"]),
+        _fake_control("secret", ["accounts_tmout", "var_minlen=17"], ["low"]),
+        _fake_control("top", ["accounts_tmout", "var_minlen=20"], ["low"]),
+        _fake_control("a", ["var_same=5"], ["low"]),
+        _fake_control("b", ["var_same=5"], ["low"]),
+    ])
+    catalog = GemaraCatalogBuilder("rhel9", policy, framework=get_framework("stig")).build()
+    reqs = [r for c in catalog["controls"] for r in c["assessment-requirements"]]
+    values = {}
+    for req in reqs:
+        match = VARIABLE_TEXT_RE.match(req["text"])
+        if match:
+            values.setdefault(match.group(1), []).append(match.group(2))
+    ids = [r["id"] for r in reqs]
+    result.check(
+        sorted(values.get("var_minlen", [])) == ["14", "17", "20"],
+        "each control's own value of a variable is kept (14, 17 and 20)",
+        f"values={values.get('var_minlen')}",
+    )
+    result.check(
+        len(ids) == len(set(ids)),
+        "requirement ids stay unique when a variable has several values",
+        f"duplicates in {ids}",
+    )
+    result.check(
+        values.get("var_same") == ["5"],
+        "the same value set by several controls shares one requirement",
+        f"values={values.get('var_same')}",
+    )
+
+
+def test_shared_requirements_placeholder_is_faithful(result: TestResult) -> None:
+    """A control whose rules are all declared elsewhere keeps its own link.
+
+    The placeholder must carry THIS control's applicability (not its owners')
+    and name the rules and who declares them, so the control -> rule link is not
+    lost when requirement ids are made unique.
+    """
+    from gemara.catalog import GemaraCatalogBuilder
+    from gemara.frameworks import get_framework
+
+    policy = _fake_policy(
+        [
+            _fake_control("c-1", ["accounts_tmout", "service_auditd_enabled"], ["low"]),
+            _fake_control("c-2", ["accounts_tmout", "service_auditd_enabled"], ["moderate"]),
+        ],
+        levels=("low", "moderate"),
+    )
+    catalog = GemaraCatalogBuilder("rhel9", policy, framework=get_framework("stig")).build()
+    c1, c2 = catalog["controls"]
+    placeholder = c2["assessment-requirements"][0]
+    result.check(
+        placeholder["id"] == "c-2-shared-requirements"
+        and list(placeholder["applicability"]) == ["rhel9-moderate"],
+        "placeholder carries its own control's applicability, not its owners'",
+        f"id={placeholder['id']} applicability={list(placeholder['applicability'])}",
+    )
+    result.check(
+        "accounts_tmout" in placeholder["text"] and "c-1" in placeholder["text"],
+        "placeholder names the shared rules and the control that declares them",
+        f"text={placeholder['text']!r}",
+    )
+    rule_req = c1["assessment-requirements"][0]
+    result.check(
+        list(rule_req["applicability"]) == ["rhel9-low", "rhel9-moderate"],
+        "the shared rule itself is applicable at every baseline that lists it",
+        f"applicability={list(rule_req['applicability'])}",
+    )
+
+
+def test_parameters_pair_across_controls(result: TestResult) -> None:
+    """A variable assigned by one control still reaches a rule another declares.
+
+    Requirement ids are unique per catalog, so a rule is declared by one control
+    while the variable it uses may be assigned by another. Pairing inside a
+    single control lost 21 of 75 parameters of the rhel9 NIST policy. The
+    variable name is read from the requirement text because its id carries the
+    control when controls assign different values.
+    """
+    catalog = {"controls": [
+        {"id": "c-1", "state": "Active", "assessment-requirements": [
+            {"id": "grub2_audit_backlog_limit_argument", "state": "Active",
+             "text": "Rule 'grub2_audit_backlog_limit_argument' MUST be verified",
+             "applicability": ["rhel9-low"]},
+        ]},
+        {"id": "c-2", "state": "Active", "assessment-requirements": [
+            {"id": "c-2-shared-requirements", "state": "Active",
+             "text": "declared elsewhere", "applicability": ["rhel9-low"]},
+            {"id": "c-2-var_audit_backlog_limit", "state": "Active",
+             "text": "Variable 'var_audit_backlog_limit' is set to '8192'",
+             "applicability": ["rhel9-low"]},
+        ]},
+    ]}
+    by_id = {r[0]: r for r in extract_rules_from_catalog(catalog, product="rhel9")}
+    result.check(
+        by_id.get("grub2_audit_backlog_limit_argument", (None, None, []))[2]
+        == [("var_audit_backlog_limit", "8192")],
+        "variable assigned by another control still reaches the rule",
+        f"got {by_id.get('grub2_audit_backlog_limit_argument')}",
+    )
+
+
+def test_guidance_objective_uses_description(result: TestResult) -> None:
+    """The guidance objective is the control's description, not just its title."""
+    from gemara.frameworks import get_framework
+    from gemara.guidance import GenericGuidanceCatalogBuilder
+
+    policy = _fake_policy([
+        _fake_control("R1", [], ["low"], description="Apply the hardware\n   recommendations."),
+        _fake_control("R2", [], ["low"], description=""),
+    ])
+    guidance = GenericGuidanceCatalogBuilder(
+        policy, get_framework("anssi"), guidance_id="demo-guidance"
+    ).build()
+    by_id = {g["id"]: g for g in guidance["guidelines"]}
+    result.check(
+        by_id["R1"]["objective"] == "Apply the hardware recommendations.",
+        "guideline objective is the (whitespace-normalised) description",
+        f"objective={by_id['R1']['objective']!r}",
+    )
+    result.check(
+        by_id["R2"]["objective"] == "Control R2",
+        "a control without a description falls back to its title",
+        f"objective={by_id['R2']['objective']!r}",
+    )
+
+
+def test_control_file_of_another_framework_is_rejected(result: TestResult) -> None:
+    """--framework cis --control stig_rhel9 must not label STIG controls as CIS."""
+    import tempfile
+
+    from export_to_gemara import export_product
+    from gemara.frameworks import get_framework
+
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            export_product(
+                "rhel9", _REPO_ROOT, None, Path(tmp), include_mapping=False,
+                include_guidance=False, validate=False, gemara_schema=None,
+                verbose=False, framework=get_framework("cis"), control="stig_rhel9",
+            )
+            rejected = False
+        except ValueError as exc:
+            rejected = "reference_type" in str(exc)
+        wrote = any(Path(tmp).rglob("*.yaml"))
+    result.check(rejected and not wrote,
+                 "a control file of another framework is rejected, nothing written",
+                 f"rejected={rejected} wrote_files={wrote}")
+
+
+def test_stale_guidance_is_not_staged(result: TestResult) -> None:
+    """--no-guidance removes old guidance; staging refuses a mismatched version."""
+    import tempfile
+
+    import generate_policies_pr as gpp
+    from export_to_gemara import export_product, write_yaml
+    from gemara.frameworks import get_framework
+
+    stig = get_framework("stig")
+
+    def export(gemara_dir, include_guidance):
+        export_product(
+            "rhel9", _REPO_ROOT, None, gemara_dir, include_mapping=False,
+            include_guidance=include_guidance, validate=False, gemara_schema=None,
+            verbose=False, framework=stig,
+        )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        gemara_dir = Path(tmp) / "gemara"
+        guidance = gemara_dir / "rhel9" / "guidance_catalog.yaml"
+        export(gemara_dir, True)
+        existed = guidance.exists()
+        export(gemara_dir, False)
+        result.check(existed and not guidance.exists(),
+                     "--no-guidance removes guidance left by an earlier export",
+                     f"existed={existed} still_there={guidance.exists()}")
+
+        export(gemara_dir, True)
+        data = load_yaml(guidance)
+        data["metadata"]["version"] = "OLD-VERSION"
+        write_yaml(data, guidance)
+        staged = gpp.stage_product("rhel9", gemara_dir, Path(tmp) / "out", stig, False)
+        result.check(not staged,
+                     "staging refuses guidance whose version differs from its catalog",
+                     "stale guidance was staged")
+
+
+def test_staging_checks_data_stream_and_values(result: TestResult) -> None:
+    """Staging drops plans the data stream lacks and refuses unresolved values."""
+    import tempfile
+
+    import generate_policies_pr as gpp
+    from export_to_gemara import export_product
+    from gemara.builddata import BuildData
+    from gemara.frameworks import get_framework
+
+    stig = get_framework("stig")
+    policy_file = "governance/policies/stig-rhel9-policy.yaml"
+
+    def plan_ids(out):
+        return {p["id"] for p in load_yaml(out / policy_file)["adherence"]["assessment-plans"]}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        gemara_dir = tmp / "gemara"
+        export_product(
+            "rhel9", _REPO_ROOT, None, gemara_dir, include_mapping=False,
+            include_guidance=False, validate=False, gemara_schema=None,
+            verbose=False, framework=stig,
+        )
+
+        # Reference: without build data every control-file rule is planned.
+        gpp.stage_product("rhel9", gemara_dir, tmp / "ref", stig, False)
+        everything = plan_ids(tmp / "ref")
+        shipped = sorted(everything)[:5]   # pretend the data stream ships only these
+
+        build = tmp / "build"
+        (build / "rhel9" / "values").mkdir(parents=True)
+        (build / "rhel9" / "values" / "var_x.json").write_text('{"options": {}}')
+        (build / "ssg-rhel9-ds.xml").write_text(
+            "".join(f'<Rule id="xccdf_org.ssgproject.content_rule_{r}"/>' for r in shipped)
+        )
+        ok = gpp.stage_product(
+            "rhel9", gemara_dir, tmp / "filtered", stig, False,
+            build_data=BuildData("rhel9", build),
+        )
+        result.check(
+            ok and plan_ids(tmp / "filtered") == set(shipped) and len(everything) > len(shipped),
+            "plans for rules the data stream does not ship are dropped",
+            f"ok={ok} kept={len(plan_ids(tmp / 'filtered')) if ok else '-'} shipped={len(shipped)}",
+        )
+
+        empty = tmp / "empty"
+        empty.mkdir()
+        refused = not gpp.stage_product(
+            "rhel9", gemara_dir, tmp / "o2", stig, False,
+            build_data=BuildData("rhel9", empty),
+        )
+        allowed = gpp.stage_product(
+            "rhel9", gemara_dir, tmp / "o3", stig, False,
+            build_data=BuildData("rhel9", empty), allow_unresolved_values=True,
+        )
+        result.check(refused and allowed,
+                     "unresolved variable values are refused unless explicitly allowed",
+                     f"refused={refused} allowed={allowed}")
+
+
+def test_catalog_id_collision_is_rejected(result: TestResult) -> None:
+    """Two control files of one framework must not silently share a catalog."""
+    from export_to_gemara import register_catalog_id
+
+    registry: Dict[str, str] = {}
+    register_catalog_id(registry, "cis-ocp4", "cis_ocp_190")
+    register_catalog_id(registry, "cis-ocp4", "cis_ocp_190")   # same file: fine
+    try:
+        register_catalog_id(registry, "cis-ocp4", "cis_ocp_200")
+        rejected = False
+    except ValueError:
+        rejected = True
+    result.check(rejected, "two control files producing one catalog id are rejected",
+                 "the second edition silently reused the first catalog")
+
+
+def test_profile_skip_reasons(result: TestResult) -> None:
+    """One definition of 'exportable', including the single-rule build profile."""
+    from gemara.profiles import ResolvedProfile
+
+    base = {"title": "t", "selections": ["a_rule"]}
+    cases = [
+        ({}, None),
+        ({"hidden": True}, "hidden"),
+        ({"single_rule_profile": True}, "single-rule"),
+        ({"scanner_type": "CEL"}, "scanner_type"),
+        ({"selections": []}, "no rules"),
+    ]
+    bad = []
+    for extra, expected in cases:
+        reason = ResolvedProfile("p", {**base, **extra}).skip_reason(set())
+        if (expected is None) != (reason is None) or (expected and expected not in reason):
+            bad.append((extra, reason))
+    named = ResolvedProfile("default", base).skip_reason({"default"}) is not None
+    result.check(not bad and named,
+                 "hidden, single-rule, CEL, empty and by-name profiles are not exported",
+                 f"mismatches={bad} named={named}")
+
+
+def test_unloadable_control_file_fails_loudly(result: TestResult) -> None:
+    """A control file a profile declares must load, or the export must fail."""
+    import tempfile
+
+    from export_to_gemara import build_framework_catalog
+    from gemara.builddata import BuildData
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "controls").mkdir()
+        (root / "controls" / "broken.yml").write_text("controls: [unclosed", encoding="utf-8")
+        build_data = BuildData("rhel9", root / "build")
+        outcomes = {}
+        for stem in ("broken", "does_not_exist"):
+            try:
+                build_framework_catalog("rhel9", root, build_data, stem, False)
+                outcomes[stem] = "returned"
+            except RuntimeError:
+                outcomes[stem] = "raised"
+    result.check(set(outcomes.values()) == {"raised"},
+                 "an unparseable or missing declared control file raises",
+                 f"outcomes={outcomes}")
+
+
+def test_bad_profiles_request_destroys_nothing(result: TestResult) -> None:
+    """An invalid request must fail BEFORE the previous output is removed."""
+    import os
+    import subprocess
+    import tempfile
+
+    script = _SCRIPT_DIR / "export_to_gemara.py"
+    for label, extra in (
+        ("an empty --products", ["--products", ""]),
+        ("an unknown product", ["--products", "no_such_product"]),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            keep = out / "governance" / "policies" / "keep-policy.yaml"
+            keep.parent.mkdir(parents=True)
+            keep.write_text("previous output", encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(script), "--mode", "profiles", *extra,
+                 "--output-dir", str(out)],
+                capture_output=True, text=True, env=os.environ.copy(),
+            )
+            result.check(
+                proc.returncode != 0 and keep.exists(),
+                f"{label} fails and leaves the previous output in place",
+                f"rc={proc.returncode} output_kept={keep.exists()}",
+            )
+
+
 def test_rule_variable_mapping_lifecycle(result: TestResult) -> None:
     """ensure_rule_variable_mapping: no-op when unbuilt, regenerate when stale.
 
@@ -184,7 +554,32 @@ def test_rule_variable_mapping_lifecycle(result: TestResult) -> None:
             "a stale mapping was reused",
         )
 
-    # 5. Loading the extractor must not leave build-scripts on sys.path.
+        # 5. A malformed cached mapping is regenerated, not trusted.
+        mapping.write_text("{not json", encoding="utf-8")
+        future = (oval_dir / "demo_rule.xml").stat().st_mtime + 100
+        os.utime(mapping, (future, future))
+        ensure_rule_variable_mapping("rhel9", build, _REPO_ROOT)
+        try:
+            repaired = isinstance(json.loads(mapping.read_text(encoding="utf-8")), dict)
+        except ValueError:
+            repaired = False
+        result.check(repaired, "a malformed cached mapping is regenerated",
+                     "a malformed mapping was reused")
+
+        # 6. An OVAL file the extractor cannot read is a hard error: a partial
+        # mapping would silently drop the variables only that check uses.
+        (oval_dir / "unreadable.xml").write_bytes(b"\xff\xfe\xfa")
+        mapping.unlink()
+        try:
+            ensure_rule_variable_mapping("rhel9", build, _REPO_ROOT)
+            raised = False
+        except RuntimeError:
+            raised = True
+        result.check(raised and not mapping.exists(),
+                     "extractor errors fail instead of writing a partial mapping",
+                     f"raised={raised} mapping_written={mapping.exists()}")
+
+    # 7. Loading the extractor must not leave build-scripts on sys.path.
     result.check(
         sys.path == path_before,
         "sys.path is not modified by ensure_rule_variable_mapping",
@@ -985,6 +1380,17 @@ def main() -> None:
     test_policy_parameters_from_variables(validation_result)
     test_control_file_values_and_overrides(validation_result)
     test_undeclared_levels_resolve(validation_result)
+    test_variable_values_stay_with_their_control(validation_result)
+    test_shared_requirements_placeholder_is_faithful(validation_result)
+    test_parameters_pair_across_controls(validation_result)
+    test_guidance_objective_uses_description(validation_result)
+    test_control_file_of_another_framework_is_rejected(validation_result)
+    test_stale_guidance_is_not_staged(validation_result)
+    test_staging_checks_data_stream_and_values(validation_result)
+    test_catalog_id_collision_is_rejected(validation_result)
+    test_profile_skip_reasons(validation_result)
+    test_unloadable_control_file_fails_loudly(validation_result)
+    test_bad_profiles_request_destroys_nothing(validation_result)
     test_rule_variable_mapping_lifecycle(validation_result)
     test_staging_consistency(validation_result)
     all_passed += len(validation_result.passed)

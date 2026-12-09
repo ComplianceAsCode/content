@@ -324,10 +324,15 @@ class GenericGuidanceCatalogBuilder:
             seen.add(ctrl.id)
             # Schema requires non-empty strings; control files may omit titles.
             title = ctrl.title or ctrl.id
+            # The objective is the control's own description when it has one
+            # (ANSSI recommendations, CIS rationale text, ...); the title only
+            # when it does not. Collapsing to the title discarded the text that
+            # says what the guideline actually asks for.
+            description = " ".join((getattr(ctrl, "description", None) or "").split())
             guideline = {
                 "id": ctrl.id,
                 "title": title,
-                "objective": title,
+                "objective": description or title,
                 "group": self.framework.group_for(ctrl.id),
                 "state": "Active",
             }

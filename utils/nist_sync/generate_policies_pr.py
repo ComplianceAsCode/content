@@ -84,6 +84,7 @@ def stage_product(
     framework: Framework,
     has_shared_guidance: bool,
     build_data: Optional[BuildData] = None,
+    allow_unresolved_values: bool = False,
 ) -> bool:
     """Stage one product's artifacts into complytime-policies layout.
 
@@ -120,9 +121,50 @@ def stage_product(
         )
         return False
 
+    # A variable assignment in a control file names an option key ("15_min"),
+    # but the scanner needs the value the check uses (900). The values come from
+    # the product's build; without it the raw key would be published as the
+    # value. Refuse that unless explicitly allowed.
+    has_variables = any(
+        req.get("text", "").startswith("Variable '")
+        for ctrl in catalog.get("controls", [])
+        for req in ctrl.get("assessment-requirements", [])
+    )
+    if (
+        build_data is not None
+        and has_variables
+        and not build_data.variable_definitions()
+        and not allow_unresolved_values
+    ):
+        sys.stderr.write(
+            f"ERROR: {product} has no build output "
+            f"({build_data.build_dir / product / 'values'}), so variable option "
+            f"keys such as '15_min' cannot be resolved to their values and would "
+            f"be staged as-is.\n"
+            f"Build it first:  ./build_product {product} --datastream\n"
+            f"or pass --allow-unresolved-values to stage the raw option keys.\n"
+        )
+        return False
+
     rules_with_controls = extract_rules_from_catalog(
         catalog, product=product, build_data=build_data
     )
+
+    # A plan for a rule the product's data stream does not ship cannot be
+    # scanned. The control file lists every rule the benchmark could ever use,
+    # across platforms and releases, so keep only what this product can run.
+    shipped = build_data.datastream_rules() if build_data is not None else None
+    if shipped is not None:
+        shipped_set = set(shipped)
+        unavailable = [r[0] for r in rules_with_controls if r[0] not in shipped_set]
+        if unavailable:
+            rules_with_controls = [r for r in rules_with_controls if r[0] in shipped_set]
+            listed = ", ".join(unavailable[:6]) + (", ..." if len(unavailable) > 6 else "")
+            print(f"  [{product.upper()}] Dropped {len(unavailable)} rule(s) not in the "
+                  f"{product} data stream: {listed}")
+    elif build_data is not None:
+        print(f"  [{product.upper()}] WARNING: no data stream built, cannot check that "
+              f"every staged rule exists in {product}")
 
     print(f"\n  [{product.upper()}] {len(rules_with_controls)} rules extracted from catalog")
 
@@ -148,6 +190,17 @@ def stage_product(
             guidance_id = f"{framework.key}-{product}-guidance"
             staged_guidance = load_yaml(per_product_guidance)
             staged_guidance_id = (staged_guidance.get("metadata") or {}).get("id")
+            staged_guidance_version = (staged_guidance.get("metadata") or {}).get("version") or None
+            if staged_guidance_version != version:
+                sys.stderr.write(
+                    f"ERROR: {per_product_guidance} is version "
+                    f"{staged_guidance_version!r} but its catalog is "
+                    f"{version!r}: stale guidance from an earlier export. "
+                    f"Re-run the export for this framework first:\n"
+                    f"  python3 utils/nist_sync/export_to_gemara.py "
+                    f"--framework {_fw_cli_name(framework)} --products {product}\n"
+                )
+                return False
             if staged_guidance_id != guidance_id:
                 sys.stderr.write(
                     f"ERROR: {per_product_guidance} holds a "
@@ -392,6 +445,12 @@ def parse_args() -> argparse.Namespace:
              "resolve variable selectors to values (default: build)",
     )
     parser.add_argument(
+        "--allow-unresolved-values",
+        action="store_true",
+        help="Stage a product that has no build output even though that publishes "
+             "raw variable option keys (e.g. '15_min') instead of their values",
+    )
+    parser.add_argument(
         "--output-dir",
         type=Path,
         default=Path("/tmp/policies-staging"),
@@ -446,10 +505,16 @@ def main() -> None:
         # The rule-variable mapping is a full-build artifact; a --datastream
         # build does not emit it. Create it on demand so variable pairing uses
         # the rules' actual check dependencies instead of rule.yml text only.
-        ensure_rule_variable_mapping(product, args.build_dir)
+        try:
+            ensure_rule_variable_mapping(product, args.build_dir)
+        except RuntimeError as exc:
+            sys.stderr.write(f"ERROR: {exc}\n")
+            all_ok = False
+            continue
         ok = stage_product(
             product, gemara_dir, output_dir, framework, has_guidance,
             build_data=BuildData(product, args.build_dir),
+            allow_unresolved_values=args.allow_unresolved_values,
         )
         if not ok:
             all_ok = False
