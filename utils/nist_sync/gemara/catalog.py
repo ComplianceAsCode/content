@@ -25,6 +25,13 @@ __all__ = [
 
 _VAR_ASSIGN_RE = re.compile(r'^[a-z][a-z0-9_]*=[^\s]+$')
 
+# Text of a variable-assignment requirement: "Variable 'x' is set to 'v'".
+VARIABLE_TEXT_RE = re.compile(r"^Variable '(.*?)' is set to '(.*)'$", re.DOTALL)
+_VARIABLE_TEXT_RE = VARIABLE_TEXT_RE
+
+# Cap on how many shared rules a placeholder lists before summarising the rest.
+_SHARED_LISTING_LIMIT = 12
+
 # Placeholder requirement ids the catalog builder emits for controls that have
 # no rule of their own (empty control, or all its rules owned by another control
 # so the catalog-wide id stays unique). They are not real rules and must never
@@ -180,8 +187,21 @@ class GemaraCatalogBuilder:
         owner: Dict[str, int] = {}
         applicability: Dict[str, List[str]] = {}
         per_control: List[List[Tuple[str, str]]] = []
+        # A variable may be assigned by several controls. The same value shares
+        # one requirement; a DIFFERENT value (e.g. ISM sets the minimum password
+        # length to 14, 17 and 20 for its three levels) must stay a requirement
+        # of its own control, otherwise every level would be told the first
+        # value.
+        first_value: Dict[str, str] = {}
         for idx, ctrl in enumerate(self.policy.controls):
-            entries = self._requirement_entries(ctrl)
+            entries: List[Tuple[str, str]] = []
+            for req_id, text in self._requirement_entries(ctrl):
+                assignment = _VARIABLE_TEXT_RE.match(text)
+                if assignment:
+                    var, value = assignment.group(1), assignment.group(2)
+                    if first_value.setdefault(var, value) != value:
+                        req_id = f"{ctrl.id}-{var}"
+                entries.append((req_id, text))
             per_control.append(entries)
             ctrl_app = self._applicability_for(ctrl)
             for req_id, _text in entries:
@@ -220,23 +240,31 @@ class GemaraCatalogBuilder:
         if not reqs:
             cac_status = control.status if control.status else "pending"
             if per_control[idx]:
-                # Requirements exist but are owned by another control; keep the
-                # unioned applicability so the placeholder is not flagged as
-                # inapplicable wherever the rules do apply.
-                app: List[str] = []
-                for req_id, _text in per_control[idx]:
-                    for a in applicability[req_id]:
-                        if a not in app:
-                            app.append(a)
+                # Every rule of this control is declared by another control
+                # (requirement ids are unique per catalog). Keep the link
+                # readable: name the rules and who declares them. The
+                # placeholder describes THIS control, so it carries this
+                # control's own applicability, not its owners'.
+                shared: List[str] = []
+                for req_id, text in per_control[idx]:
+                    if text.startswith("Rule '") and req_id not in shared:
+                        shared.append(req_id)
+                listed = [
+                    f"{req_id} (declared by {self.policy.controls[owner[req_id]].id})"
+                    for req_id in shared[:_SHARED_LISTING_LIMIT]
+                ]
+                if len(shared) > _SHARED_LISTING_LIMIT:
+                    listed.append(f"and {len(shared) - _SHARED_LISTING_LIMIT} more")
                 reqs.append({
                     "id": f"{control.id}-shared-requirements",
                     "state": "Active",
                     "text": (
                         "The requirements for this control are declared by "
-                        "another control in this catalog (requirement ids are "
-                        "unique per catalog)."
+                        "other controls in this catalog (requirement ids are "
+                        "unique per catalog)"
+                        + (": " + "; ".join(listed) + "." if listed else ".")
                     ),
-                    "applicability": app or self._applicability_for(control),
+                    "applicability": self._applicability_for(control),
                 })
             else:
                 reqs.append({

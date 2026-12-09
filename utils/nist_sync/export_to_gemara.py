@@ -429,6 +429,20 @@ def export_product(
     if verbose:
         print(f"  Using control file: {control_file}")
 
+    # Refuse a control file that belongs to another framework: the catalog would
+    # carry its controls under this framework's ids (e.g. STIG controls named
+    # cis-rhel9), and the staging id check would then accept it.
+    declared_type = None
+    declared_raw = ssg.yaml.open_raw(str(control_file))
+    if isinstance(declared_raw, dict):
+        declared_type = declared_raw.get("reference_type")
+    if declared_type and declared_type != framework.reference_type:
+        raise ValueError(
+            f"{control_file} declares reference_type {declared_type!r} but the "
+            f"requested framework {framework.key!r} expects "
+            f"{framework.reference_type!r}; pass the matching --framework"
+        )
+
     policy = load_policy(product, repo_root, control_file)
     total_controls = len(policy.controls)
 
@@ -481,6 +495,11 @@ def export_product(
 
     # Non-NIST frameworks have no OSCAL guidance source, so synthesize a
     # per-product GuidanceCatalog from the control file (unless --no-guidance).
+    stale_guidance = product_dir / "guidance_catalog.yaml"
+    if not include_guidance and framework.reference_type != "nist":
+        # A reused output directory may still hold the guidance of an earlier
+        # run; leaving it would let staging bundle it with the new catalog.
+        stale_guidance.unlink(missing_ok=True)
     if include_guidance and framework.reference_type != "nist":
         guidance_id = f"{framework.key}-{product}-guidance"
         guidance = GenericGuidanceCatalogBuilder(
@@ -619,8 +638,12 @@ def profile_control_stems(
 def build_framework_catalog(product, repo_root, build_data, stem, validate):
     """Build a ControlCatalog for a control-file stem.
 
-    Returns ``(catalog, framework, requirement_ids)`` or ``None`` when no control
-    file resolves. The controls are loaded from the *compiled* control JSON
+    Returns ``(catalog, framework, requirement_ids)``. Raises ``RuntimeError`` when
+    the control file cannot be found or loaded: a profile that names a control
+    file must not silently fall back to the generic rules catalog, or the export
+    would "succeed" while the framework's control mappings are missing.
+
+    The controls are loaded from the *compiled* control JSON
     (``build/<product>/controls/<stem>.json``) when present, because it has
     cross-policy references resolved (e.g. CUI 800-171/172 pull rules through
     references that ``ssg.controls.Policy`` on the source YAML leaves unresolved).
@@ -652,7 +675,10 @@ def build_framework_catalog(product, repo_root, build_data, stem, validate):
             # references will not be resolved.
             policy = load_policy(product, repo_root, control_file)
         else:
-            return None
+            raise FileNotFoundError(
+                f"control file {stem!r} has neither compiled controls under "
+                f"build/{product}/controls nor a source file for {product}"
+            )
 
         catalog = GemaraCatalogBuilder(
             product, policy, framework=framework, version=version
@@ -664,9 +690,27 @@ def build_framework_catalog(product, repo_root, build_data, stem, validate):
                 for e in errs:
                     sys.stderr.write(f"    - {e}\n")
         return catalog, framework, catalog_requirement_ids(catalog)
-    except Exception as exc:  # control file unparseable -> caller falls back to generic
-        sys.stderr.write(f"  [WARN] could not build catalog for {stem}: {exc}\n")
-        return None
+    except Exception as exc:
+        raise RuntimeError(
+            f"could not build the catalog for control file {stem!r}: {exc}"
+        ) from exc
+
+
+def register_catalog_id(registry: Dict[str, str], catalog_id: str, stem: str) -> None:
+    """Record which control file produced a catalog id; reject a collision.
+
+    Catalog ids are derived from the framework, so two control files of the same
+    framework (e.g. the OCP4 ``cis_ocp_190`` and ``cis_ocp_200`` editions) would
+    both become ``cis-ocp4``. The second would silently reuse the first's catalog
+    while its Policy declares its own version.
+    """
+    other = registry.setdefault(catalog_id, stem)
+    if other != stem:
+        raise ValueError(
+            f"control files {other!r} and {stem!r} both produce the catalog id "
+            f"{catalog_id!r}; concurrently shipped editions need distinct ids, "
+            f"export them separately"
+        )
 
 
 def _now_iso() -> str:
@@ -852,9 +896,32 @@ def export_profiles_for_product(
     resolved_profiles: List[Any] = []
     for prof_path in sorted(prof_dir.glob("*.profile")):
         resolved = read_resolved_profile(prof_path)
-        resolved_profiles.append((resolved, resolved.name in skip))
+        resolved_profiles.append((resolved, resolved.skip_reason(skip) is not None))
 
-    catalog_cache: Dict[str, Any] = {}   # stem -> (catalog, framework, req_ids) | None
+    # A subset run (--profiles) rewrites the catalogs the wanted profiles use. A
+    # profile that shares one of those catalogs but is not rewritten would keep
+    # a Policy generated against the old catalog (a different benchmark version,
+    # different requirements). Regenerate every profile that shares a catalog
+    # with a wanted one, so the output tree is always internally consistent.
+    selected: Optional[set] = None
+    if profiles_want:
+        def catalog_keys(profile) -> set:
+            stems = profile_control_stems(product, repo_root, build_dir, profile)
+            return set(stems) or {"<rules>"}   # frameworkless -> shared rules catalog
+
+        eligible = [r for r, skipped_ in resolved_profiles if not skipped_]
+        touched: set = set()
+        for r in eligible:
+            if r.name in profiles_want:
+                touched |= catalog_keys(r)
+        selected = {r.name for r in eligible if catalog_keys(r) & touched}
+        also = sorted(selected - set(profiles_want))
+        if also:
+            print(f"  Also regenerating profiles that share a catalog with the "
+                  f"requested ones: {', '.join(also)}")
+
+    catalog_cache: Dict[str, Any] = {}   # stem -> (catalog, framework, req_ids)
+    catalog_stem_by_id: Dict[str, str] = {}
     written_catalogs: set = set()
     shared_rules_catalog: Optional[Dict[str, Any]] = None
     stats = {"profiles": 0, "catalogs": 0, "skipped": 0}
@@ -886,14 +953,7 @@ def export_profiles_for_product(
         if is_skipped:
             stats["skipped"] += 1
             continue
-        if profiles_want and resolved.name not in profiles_want:
-            continue
-        if resolved.scanner_type or not resolved.rules:  # CEL / empty
-            stats["skipped"] += 1
-            continue
-        if resolved.hidden:
-            # Not shipped in the data stream; scanning it would fail.
-            stats["skipped"] += 1
+        if selected is not None and resolved.name not in selected:
             continue
 
         # --- choose catalog(s) ---------------------------------------------
@@ -909,11 +969,10 @@ def export_profiles_for_product(
                 catalog_cache[stem] = build_framework_catalog(
                     product, repo_root, build_data, stem, validate
                 )
-            entry = catalog_cache[stem]
-            if entry:
-                catalog, _framework, req_ids = entry
-                source_catalogs.append(catalog)
-                covered |= req_ids
+            catalog, _framework, req_ids = catalog_cache[stem]
+            register_catalog_id(catalog_stem_by_id, catalog["metadata"]["id"], stem)
+            source_catalogs.append(catalog)
+            covered |= req_ids
 
         uncovered = [r for r in resolved.rules if r not in covered]
 
@@ -992,15 +1051,65 @@ def export_profiles_for_product(
     return stats
 
 
+def validate_profile_request(
+    products: List[str], build_dir: Path, want: Optional[set], skip: set
+) -> List[str]:
+    """Return what is wrong with the requested products/profiles (empty = ok).
+
+    Runs BEFORE anything is written or deleted, so a typo or a missing build
+    cannot destroy a previously generated output tree and then fail.
+    """
+    problems: List[str] = []
+    if not products:
+        return ["no products given (--products is empty)"]
+    available: Dict[str, Dict[str, Any]] = {}
+    for product in products:
+        prof_dir = build_dir / product / "profiles"
+        if not prof_dir.is_dir():
+            problems.append(
+                f"{product}: no resolved profiles at {prof_dir}; build first: "
+                f"./build_product {product} --datastream"
+            )
+            continue
+        available[product] = {
+            path.stem: read_resolved_profile(path)
+            for path in sorted(prof_dir.glob("*.profile"))
+        }
+    for name in sorted(want or ()):
+        # A requested profile only has to be exportable on SOME requested
+        # product (e.g. stig exists for rhel but not for fedora).
+        statuses = {
+            product: (
+                "not a profile of this product" if name not in profiles
+                else profiles[name].skip_reason(skip)
+            )
+            for product, profiles in available.items()
+        }
+        if available and all(reason is not None for reason in statuses.values()):
+            detail = "; ".join(f"{p}: {r}" for p, r in statuses.items())
+            problems.append(f"profile {name!r} cannot be exported ({detail})")
+    return problems
+
+
 def run_profiles_mode(args: argparse.Namespace, products: List[str]) -> None:
     """profiles mode entrypoint."""
     output_dir = args.output_dir or DEFAULT_PROFILE_OUTPUT_DIR
     skip = {s.strip() for s in args.skip.split(",") if s.strip()} | DEFAULT_PROFILE_SKIP
-    want = {s.strip() for s in args.profiles.split(",")} if args.profiles else None
+    want = {s.strip() for s in args.profiles.split(",") if s.strip()} if args.profiles else None
+
+    problems = validate_profile_request(products, args.build_dir, want, skip)
+    if problems:
+        for problem in problems:
+            sys.stderr.write(f"ERROR: {problem}\n")
+        sys.stderr.write("Nothing was written or removed.\n")
+        sys.exit(1)
 
     # Clean our generated subtrees so a changed profile set (e.g. a now-skipped
-    # profile) cannot leave stale policies/catalogs/bundles behind. Only our own
-    # subdirs are removed, never the whole --output-dir.
+    # profile) cannot leave stale policies/catalogs/bundles behind. A full run
+    # owns governance/ and bundles/ of --output-dir, so give it a directory of
+    # its own and export every product in one invocation. Only those two
+    # subdirs are removed, never the whole --output-dir, and only after the
+    # request above validated.
     if not want:
         for sub in ("governance", "bundles"):
             d = output_dir / sub
@@ -1012,6 +1121,7 @@ def run_profiles_mode(args: argparse.Namespace, products: List[str]) -> None:
     print(f"  Output dir: {output_dir}")
 
     failed = []
+    exported = 0
     for product in products:
         print(f"\n[{product}]")
         try:
@@ -1019,6 +1129,7 @@ def run_profiles_mode(args: argparse.Namespace, products: List[str]) -> None:
                 product, args.repo_root, args.build_dir, output_dir,
                 want, skip, args.validate, args.verbose,
             )
+            exported += s["profiles"]
             print(f"  profiles={s['profiles']}  catalogs={s['catalogs']}  skipped={s['skipped']}")
         except FileNotFoundError as exc:
             sys.stderr.write(f"  [SKIP] {exc}\n")
@@ -1032,6 +1143,9 @@ def run_profiles_mode(args: argparse.Namespace, products: List[str]) -> None:
 
     if failed:
         sys.stderr.write(f"\nFailed/skipped products: {', '.join(failed)}\n")
+        sys.exit(1)
+    if exported == 0:
+        sys.stderr.write("\nERROR: no profile was exported.\n")
         sys.exit(1)
 
 

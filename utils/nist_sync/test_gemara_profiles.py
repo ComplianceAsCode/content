@@ -79,8 +79,9 @@ class Result:
     def __init__(self):
         self.failed = 0
 
-    def check(self, cond, msg):
-        print(f"  [{'PASS' if cond else 'FAIL'}] {msg}")
+    def check(self, cond, msg, detail=""):
+        print(f"  [{'PASS' if cond else 'FAIL'}] {msg}"
+              + (f" — {detail}" if detail and not cond else ""))
         if not cond:
             self.failed += 1
 
@@ -135,8 +136,10 @@ def test_profile(product: str, profile_name: str, expect_var, unselected_rule, r
 
     # --- customization fidelity ------------------------------------------
     print("\n[1] Customization fidelity")
-    r.check(len(plans) == len(resolved.rules),
-            f"assessment-plan count matches resolved rules: {len(plans)}")
+    r.check(plan_ids == set(resolved.rules) and len(plans) == len(resolved.rules),
+            f"assessment-plans are exactly the resolved selection ({len(plans)} rules)",
+            f"missing={sorted(set(resolved.rules) - plan_ids)[:3]} "
+            f"extra={sorted(plan_ids - set(resolved.rules))[:3]}")
     if unselected_rule:
         r.check((unselected_rule in resolved.rules) == (unselected_rule in plan_ids),
                 f"rule {unselected_rule!r} presence matches the resolved selection")
@@ -245,35 +248,43 @@ def test_profile(product: str, profile_name: str, expect_var, unselected_rule, r
 
 
 def test_hidden_profiles(r: Result) -> None:
-    """Hidden profiles are not in the data stream and must not be exported."""
+    """Hidden profiles are not in the data stream and must not be exported.
+
+    Runs on the first built product that has any hidden profile (every product
+    has the hidden ``default`` profile), so it is not skipped just because one
+    particular product was not built.
+    """
     build_dir = _REPO_ROOT / "build"
-    prof_dir = build_dir / "rhel8" / "profiles"
-    if not prof_dir.is_dir():
-        print("\n[SKIP] hidden-profile check: rhel8 not built")
-        return
-    hidden = {
-        p.stem for p in prof_dir.glob("*.profile")
-        if read_resolved_profile(p).hidden
-    }
-    if not hidden:
-        print("\n[SKIP] hidden-profile check: no hidden rhel8 profiles")
+    for product in ("rhel8", "rhel9", "rhel10", "fedora"):
+        prof_dir = build_dir / product / "profiles"
+        if not prof_dir.is_dir():
+            continue
+        hidden = {
+            p.stem for p in prof_dir.glob("*.profile")
+            if read_resolved_profile(p).hidden
+        }
+        if hidden:
+            break
+    else:
+        print("\n[SKIP] hidden-profile check: no built product has a hidden profile")
         return
 
-    print("\n[5] Hidden profiles skipped")
+    print(f"\n[5] Hidden profiles skipped ({product})")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         export_profiles_for_product(
-            "rhel8", _REPO_ROOT, build_dir, out,
+            product, _REPO_ROOT, build_dir, out,
             profiles_want=None, skip=set(), validate=False, verbose=False,
         )
         policies = {p.name for p in (out / "governance" / "policies").glob("*-policy.yaml")}
     leaked = sorted(
-        f"rhel8-{name.replace('_', '-')}-policy.yaml"
+        f"{product}-{name.replace('_', '-')}-policy.yaml"
         for name in hidden
-        if f"rhel8-{name.replace('_', '-')}-policy.yaml" in policies
+        if f"{product}-{name.replace('_', '-')}-policy.yaml" in policies
     )
     r.check(not leaked,
-            f"hidden profiles not exported ({len(hidden)} hidden; leaked={leaked})")
+            f"hidden profiles not exported ({len(hidden)} hidden in {product})",
+            f"leaked={leaked}")
 
 
 def test_subset_run_cleans_own_outputs(r: Result) -> None:
@@ -320,6 +331,41 @@ def test_subset_run_cleans_own_outputs(r: Result) -> None:
                 "stale bundle is rewritten and no longer references the old catalog")
         r.check(bystander.read_text(encoding="utf-8") == "keep",
                 "another profile's files are left untouched")
+        # stig_gui shares the stig-rhel9 catalog that this run rewrites; leaving
+        # its Policy from an earlier run would pair it with the new catalog.
+        r.check((policies / "rhel9-stig-gui-policy.yaml").exists(),
+                "a profile sharing the rewritten catalog is regenerated too")
+
+
+def test_bad_profile_request_fails_cleanly(r: Result) -> None:
+    """Naming a profile that cannot be exported is an error, not a silent no-op."""
+    import os
+    import subprocess
+
+    if not (_REPO_ROOT / "build" / "rhel9" / "profiles" / "stig.profile").exists():
+        print("\n[SKIP] profile-request check: rhel9 not built")
+        return
+    print("\n[7] Invalid --profiles requests fail without touching the output")
+    script = _SCRIPT_DIR / "export_to_gemara.py"
+    for name, why in (
+        ("definitely_not_a_profile", "an unknown profile"),
+        ("default", "a hidden profile excluded from export"),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            keep = out / "governance" / "policies" / "rhel9-stig-policy.yaml"
+            keep.parent.mkdir(parents=True)
+            keep.write_text("previous output", encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(script), "--mode", "profiles", "--products",
+                 "rhel9", "--profiles", name, "--output-dir", str(out)],
+                capture_output=True, text=True, env=os.environ.copy(),
+            )
+            r.check(
+                proc.returncode != 0 and keep.read_text(encoding="utf-8") == "previous output",
+                f"{why} fails and leaves the previous output alone",
+                f"rc={proc.returncode}",
+            )
 
 
 def main() -> None:
@@ -339,6 +385,7 @@ def main() -> None:
                      args.unselected_rule, r)
     test_hidden_profiles(r)
     test_subset_run_cleans_own_outputs(r)
+    test_bad_profile_request_fails_cleanly(r)
 
     print("\n" + "=" * 56)
     print(f"SUMMARY: {'FAILED' if r.failed else 'OK'} ({r.failed} failed)")

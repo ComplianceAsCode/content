@@ -32,6 +32,7 @@ _SCRIPT_DIR = Path(__file__).parent
 _REPO_ROOT = _SCRIPT_DIR.parent.parent
 
 sys.path.insert(0, str(_SCRIPT_DIR))
+from export_to_gemara import control_stem_candidates  # noqa: E402
 from gemara.catalog import GemaraCatalogBuilder  # noqa: E402
 from gemara.frameworks import get_framework  # noqa: E402
 from gemara.guidance import GenericGuidanceCatalogBuilder  # noqa: E402
@@ -77,7 +78,9 @@ def main() -> None:
 
     fw = get_framework(args.framework)
     product = args.product
-    stems = [args.control] if args.control else [f"{fw.key}_{product}", fw.key]
+    # Resolve the control file exactly as the exporter does, so every
+    # advertised --framework (nist included) finds its file.
+    stems = [args.control] if args.control else control_stem_candidates(fw, product)
     control_file = resolve_control_file(product, stems)
     print(f"Framework: {args.framework}  product: {product}")
     print(f"Control file: {control_file}")

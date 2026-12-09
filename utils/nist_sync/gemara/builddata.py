@@ -21,7 +21,6 @@ absent the helpers degrade to the raw values.
 import importlib.util
 import json
 import re
-import sys
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -148,6 +147,19 @@ class BuildData:
 
     # -- rule universe ------------------------------------------------------
 
+    def datastream_rules(self) -> Optional[List[str]]:
+        """Rule ids shipped in the built data stream, or ``None`` if it is absent.
+
+        The data stream is the authoritative set of rules a scan can actually
+        evaluate: a plan for a rule that is not in it cannot be scanned.
+        """
+        datastream = self.build_dir / f"ssg-{self.product}-ds.xml"
+        if not datastream.exists():
+            return None
+        text = datastream.read_text(encoding="utf-8", errors="ignore")
+        ids = re.findall(r'id="xccdf_org\.ssgproject\.content_rule_([^"]+)"', text)
+        return list(dict.fromkeys(ids)) if ids else None
+
     def rule_universe(self, profiles: Iterable[Any]) -> List[str]:
         """Rule ids available for the product.
 
@@ -156,12 +168,9 @@ class BuildData:
         resolved profile's rules, so a shared catalog is never built from just
         the first frameworkless profile.
         """
-        datastream = self.build_dir / f"ssg-{self.product}-ds.xml"
-        if datastream.exists():
-            text = datastream.read_text(encoding="utf-8", errors="ignore")
-            ids = re.findall(r'id="xccdf_org\.ssgproject\.content_rule_([^"]+)"', text)
-            if ids:
-                return list(dict.fromkeys(ids))
+        ids = self.datastream_rules()
+        if ids:
+            return ids
         rules: List[str] = []
         for profile in profiles:
             rules.extend(getattr(profile, "rules", []) or [])
@@ -207,10 +216,19 @@ def _mapping_is_stale(out: Path, product_dir: Path) -> bool:
     return False
 
 
+def _mapping_is_valid(out: Path) -> bool:
+    """True if the cached mapping parses as a JSON object of rule -> [variables]."""
+    try:
+        data = json.loads(out.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict)
+
+
 def ensure_rule_variable_mapping(
     product: str, build_dir: Path, repo_root: Optional[Path] = None
 ) -> None:
-    """Make sure ``build/<product>/rule_variable_mapping.json`` exists and is fresh.
+    """Make sure ``build/<product>/rule_variable_mapping.json`` exists and is good.
 
     The mapping is a build artifact (CMake target
     ``generate-<product>-rule-variable-mapping``), but a ``--datastream`` build
@@ -218,8 +236,18 @@ def ensure_rule_variable_mapping(
     export and the complytime-policies staging need it to pair variables through
     each rule's actual check dependencies (OVAL/templates) rather than raw
     ``rule.yml`` text, so generate it on demand from the already-built OVAL —
-    and regenerate it if the OVAL it was derived from has been rebuilt since.
-    Best-effort: on failure the pairing falls back to text matching.
+    and regenerate it if it is unreadable or older than the OVAL it was derived
+    from.
+
+    A product that is not built is skipped (nothing to derive from). For a built
+    product a failure is an error, not a silent downgrade: falling back to
+    ``rule.yml`` text would quietly drop every variable that only the OVAL or a
+    template references (e.g. ``login_banner_text``), and a partial mapping
+    would do the same for the files the extractor could not read.
+
+    Raises:
+        RuntimeError: the extractor could not be loaded, failed, or reported
+            errors for some OVAL files.
     """
     build_dir = Path(build_dir)
     repo_root = Path(repo_root) if repo_root is not None else _REPO_ROOT
@@ -232,20 +260,24 @@ def ensure_rule_variable_mapping(
         # Product not built: there is no OVAL to derive a mapping from, and an
         # empty file would just masquerade as a real (empty) build artifact.
         return
-    if out.exists() and not _mapping_is_stale(out, product_dir):
+    if (
+        out.exists()
+        and _mapping_is_valid(out)
+        and not _mapping_is_stale(out, product_dir)
+    ):
         return
     try:
         ervm = _load_extractor(repo_root)
-    except Exception as exc:  # noqa: BLE001 - degrade to text matching
-        sys.stderr.write(
-            f"  [WARN] cannot load rule-variable mapping extractor: {exc}\n"
+        mapping, errors = ervm.build_rule_variable_mapping(product, build_dir)
+    except Exception as exc:  # noqa: BLE001 - re-raised with context
+        raise RuntimeError(
+            f"cannot build the rule-variable mapping for {product}: {exc}"
+        ) from exc
+    if errors:
+        raise RuntimeError(
+            f"the rule-variable extractor could not read {errors} OVAL file(s) "
+            f"for {product}; refusing to write a partial mapping (variables "
+            f"used only by those checks would be silently dropped)"
         )
-        return
-    try:
-        mapping, _errors = ervm.build_rule_variable_mapping(product, build_dir)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(mapping, indent=2, sort_keys=True), encoding="utf-8")
-    except Exception as exc:  # noqa: BLE001 - degrade to text matching
-        sys.stderr.write(
-            f"  [WARN] could not build rule-variable mapping for {product}: {exc}\n"
-        )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(mapping, indent=2, sort_keys=True), encoding="utf-8")
