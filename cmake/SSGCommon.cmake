@@ -143,6 +143,22 @@ macro(ssg_build_compiled_artifacts PRODUCT)
     )
 endmacro()
 
+# Sets RESULT to TRUE if PROFILE is built for PRODUCT, that is when build_product
+# --config does not restrict the profiles of PRODUCT or when it lists PROFILE.
+function(ssg_profile_is_enabled PRODUCT PROFILE RESULT)
+    string(TOUPPER ${PRODUCT} PRODUCT_UPPER)
+    string(REPLACE "-" "_" PRODUCT_CMAKE ${PRODUCT_UPPER})
+    set(ENABLED_PROFILES "${SSG_PRODUCT_${PRODUCT_CMAKE}_ENABLED_PROFILES}")
+    set(${RESULT} TRUE PARENT_SCOPE)
+    if(NOT "${ENABLED_PROFILES}" STREQUAL "")
+        string(REPLACE "," ";" ENABLED_PROFILES_LIST "${ENABLED_PROFILES}")
+        list(FIND ENABLED_PROFILES_LIST "${PROFILE}" PROFILE_INDEX)
+        if(PROFILE_INDEX EQUAL -1)
+            set(${RESULT} FALSE PARENT_SCOPE)
+        endif()
+    endif()
+endfunction()
+
 # Sets ENABLED_PROFILES_CMD to the --enabled-profiles option for the build scripts.
 # SSG_PRODUCT_<PRODUCT>_ENABLED_PROFILES holds comma separated profile IDs and is
 # set by build_product --config; when it is empty all profiles are built.
@@ -979,7 +995,9 @@ macro(ssg_build_product PRODUCT)
     ssg_render_policies_for_product(${PRODUCT})
     add_dependencies(render-policies ${PRODUCT}-render-policies)
 
-    if(SSG_BUILD_DISA_DELTA_FILES AND "${PRODUCT}" MATCHES "rhel8|ol8")
+    # The delta tailoring is generated from the stig profile, which --config may leave out.
+    ssg_profile_is_enabled(${PRODUCT} "stig" STIG_PROFILE_ENABLED)
+    if(SSG_BUILD_DISA_DELTA_FILES AND "${PRODUCT}" MATCHES "rhel8|ol8" AND STIG_PROFILE_ENABLED)
         ssg_build_disa_delta(${PRODUCT} "stig")
         add_dependencies(${PRODUCT} generate-ssg-delta-${PRODUCT}-stig)
     endif()
