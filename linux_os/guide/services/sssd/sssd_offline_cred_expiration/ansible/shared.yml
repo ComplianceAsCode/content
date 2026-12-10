@@ -27,6 +27,6 @@
 - name: Fix offline_credentials_expiration configuration in {{{ sssd_conf_dir }}}
   ansible.builtin.replace:
     path: "{{ item.path }}"
-    regexp: '[^#]*offline_credentials_expiration.*'
+    regexp: '^[ \t]*offline_credentials_expiration[ \t]*=[^\r\n]*$'
     replace: 'offline_credentials_expiration = 1'
   with_items: "{{ sssd_conf_d_files.files }}"
