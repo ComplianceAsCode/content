@@ -11,27 +11,52 @@
 
 {{{ ansible_install_sssd_proxy(rule_title) }}}
 
-- name: Ensure that "certificate_verification" is not set in {{{ sssd_conf }}}
+- name: Find SSSD configuration snippets
+  ansible.builtin.find:
+      paths: {{{ sssd_conf_dir }}}
+      patterns: '*.conf'
+      file_type: file
+      follow: false
+  register: sssd_certificate_snippets
+
+- name: Read SSSD certificate verification settings in precedence order
+  ansible.builtin.slurp:
+      src: "{{ item }}"
+  loop: "{{ ['{{{ sssd_conf }}}'] + (sssd_certificate_snippets.files | map(attribute='path') | sort | list) }}"
+  register: sssd_certificate_configuration
+
+- name: Initialize effective SSSD certificate verification settings
+  ansible.builtin.set_fact:
+      sssd_certificate_options: ''
+
+- name: Resolve effective SSSD certificate verification settings
+  ansible.builtin.set_fact:
+      sssd_certificate_options: >-
+          {{ (item.content | b64decode
+          | regex_findall('(?ims)^\[sssd\][ \t]*\r?\n(.*?)(?=^\[|\Z)') | join('\n')
+          | regex_findall('(?im)^[ \t]*certificate_verification[ \t]*=[ \t]*([^\r\n]*)')
+          | last) | default(sssd_certificate_options) }}
+  loop: "{{ sssd_certificate_configuration.results }}"
+
+- name: Remove superseded SSSD certificate verification settings
   community.general.ini_file:
-      path: {{{ sssd_conf }}}
+      path: "{{ item }}"
       section: sssd
       option: certificate_verification
       state: absent
-      mode: 0600
+      mode: '0600'
+  loop: "{{ ['{{{ sssd_conf }}}'] + (sssd_certificate_snippets.files | map(attribute='path') | sort | list) }}"
+  when: item != '{{{ sssd_conf_dir }}}/certificate_verification.conf'
 
-- name: 'Ensure that "certificate_verification" is not set in {{{ sssd_conf_dir }}}/*.conf'
-  community.general.ini_file:
-      path: {{{ sssd_conf_dir }}}/*.conf
-      section: sssd
-      option: certificate_verification
-      state: absent
-      mode: 0600
-
-- name: Ensure that "certificate_verification" is set
+- name: Configure SSSD certificate verification without disabling revocation checks
   community.general.ini_file:
       path: {{{ sssd_conf_dir }}}/certificate_verification.conf
       section: sssd
       option: certificate_verification
-      value: "ocsp_dgst={{ var_sssd_certificate_verification_digest_function }}"
+      value: >-
+          {{ (sssd_certificate_options.split(',') | map('trim')
+          | reject('equalto', '') | reject('equalto', 'no_ocsp')
+          | reject('equalto', 'no_verification') | reject('match', '^ocsp_dgst=') | list
+          + ['ocsp_dgst=' ~ var_sssd_certificate_verification_digest_function]) | join(', ') }}
       state: present
-      mode: 0600
+      mode: '0600'
