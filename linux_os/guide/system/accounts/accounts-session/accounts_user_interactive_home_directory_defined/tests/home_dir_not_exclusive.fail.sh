@@ -1,4 +1,6 @@
 #!/bin/bash
+# remediation = bash
+# Ansible preserves a nonempty invalid assignment and requires manual migration.
 
 USER="cac_user"
 useradd -M $USER
