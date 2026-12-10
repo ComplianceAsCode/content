@@ -10,7 +10,6 @@ action(type="omfwd"
        port="6514"
        StreamDriver="ossl"
        StreamDriverMode="1"
-       streamdriver.authmode="x509/name"
-       streamdriver.permittedpeer="wrong.server.com"
-       tls="on")
+       StreamDriverAuthMode="x509/name"
+       StreamDriverPermittedPeers="wrong.server.com")
 EOF

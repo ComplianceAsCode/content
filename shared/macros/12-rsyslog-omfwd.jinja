@@ -1,0 +1,324 @@
+{{# Parse each active omfwd action independently. Parameters in strings or comments
+are not assignments. Normalize obsolete spellings before validating any selected
+rule, so rule ordering cannot leave another specification-derived syntax error. #}}
+{{% macro ansible_rsyslog_omfwd(rule_title, setting) -%}}
+- name: "{{{ rule_title }}} - Find rsyslog include files"
+  ansible.builtin.find:
+    paths: /etc/rsyslog.d
+    patterns: '*.conf'
+    file_type: any
+  register: rsyslog_omfwd_includes
+
+- name: "{{{ rule_title }}} - Find rsyslog main configuration"
+  ansible.builtin.find:
+    paths: /etc
+    patterns: rsyslog.conf
+    file_type: any
+  register: rsyslog_omfwd_main
+
+- name: "{{{ rule_title }}} - Require regular configuration files"
+  ansible.builtin.assert:
+    that:
+      - (rsyslog_omfwd_main.files + rsyslog_omfwd_includes.files) | rejectattr('isreg', 'equalto', true) | list | length == 0
+    fail_msg: >-
+      Only regular rsyslog configuration files are supported; symlinks and other
+      non-regular entries require explicit site management.
+      No files were changed; preserve or migrate the link targets before retrying.
+
+- name: "{{{ rule_title }}} - Prepare independent forwarding action updates"
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_facts.python.executable | default('/usr/bin/python3') }}"
+      - -c
+      - |
+        """Normalize legacy omfwd spellings and edit one selected property per action."""
+        import json
+        import re
+        import sys
+
+
+        def mask_literals(text):
+            out = list(text)
+            i = 0
+            while i < len(text):
+                if text[i] in "\"'":
+                    quote = text[i]
+                    start = i
+                    i += 1
+                    closed = False
+                    while i < len(text):
+                        if text[i] == "\\":
+                            i += 2
+                        elif text[i] == quote:
+                            i += 1
+                            closed = True
+                            break
+                        else:
+                            i += 1
+                    if not closed:
+                        raise ValueError("Unterminated RainerScript string")
+                elif text[i] == "#":
+                    start = i
+                    end = text.find("\n", i)
+                    i = len(text) if end < 0 else end
+                elif text.startswith("/*", i):
+                    start = i
+                    end = text.find("*/", i + 2)
+                    if end < 0:
+                        raise ValueError("Unterminated RainerScript comment")
+                    i = end + 2
+                else:
+                    i += 1
+                    continue
+                for pos in range(start, min(i, len(text))):
+                    if text[pos] not in "\r\n":
+                        out[pos] = " "
+            return "".join(out)
+
+
+        def parameters(body):
+            masked = mask_literals(body)
+            result = []
+            for match in re.finditer(r"(?i)(?<![\w.$])([a-z_][\w.]*)[ \t\r\n]*=", masked):
+                start = match.end()
+                while start < len(body):
+                    if body[start].isspace():
+                        start += 1
+                    elif body.startswith("/*", start):
+                        close = body.find("*/", start + 2)
+                        if close < 0:
+                            raise ValueError("Unterminated RainerScript comment")
+                        start = close + 2
+                    elif body[start] == "#":
+                        close = body.find("\n", start)
+                        start = len(body) if close < 0 else close + 1
+                    else:
+                        break
+                end = start
+                if start < len(body) and body[start] in "\"'":
+                    quote = body[start]
+                    end += 1
+                    while end < len(body):
+                        if body[end] == "\\":
+                            end += 2
+                        elif body[end] == quote:
+                            end += 1
+                            break
+                        else:
+                            end += 1
+                else:
+                    while end < len(body) and not body[end].isspace() and body[end] not in ",])":
+                        end += 1
+                raw = body[start:end]
+                value = raw[1:-1] if raw[:1] in ("'", '"') else raw
+                result.append({"key": match[1].lower(), "start": match.start(), "end": end,
+                               "key_start": match.start(1), "key_end": match.end(1),
+                               "value_start": start, "raw": raw, "value": value})
+            return result
+
+
+        def transform(text, setting, peer):
+            masked = mask_literals(text)
+            if re.search(r"(?:^|[\s{;}])@@?[^\s;}]+|\b(?:then|else)[ \t]*@@?[^\s;}]+", masked):
+                raise ValueError("Legacy @/@@ forwarding requires explicit migration to a TCP omfwd "
+                                 "action with site TLS trust and peer settings; no files were changed")
+            changes = []
+            actions = 0
+            matching_destinations = 0
+            offset = 0
+            for match in re.finditer(r"(?i)(?<![\w.$])action[ \t\r\n]*\(", masked):
+                if match.start() < offset:
+                    continue
+                begin = match.end()
+                depth = 1
+                end = begin
+                while end < len(masked) and depth:
+                    if masked[end] == "(":
+                        depth += 1
+                    elif masked[end] == ")":
+                        depth -= 1
+                    end += 1
+                if depth:
+                    raise ValueError("Unterminated RainerScript action")
+                offset = end
+                body = text[begin:end - 1]
+                attrs = parameters(body)
+                if not any(a["key"] == "type" and a["value"].lower() == "omfwd" for a in attrs):
+                    continue
+                for key in ("type", "protocol", "target"):
+                    if sum(a["key"] == key for a in attrs) > 1:
+                        raise ValueError("Duplicate forwarding " + key + " requires explicit site resolution")
+                actions += 1
+                if any(a["key"] == "target" and a["value"].lower() == peer.lower() for a in attrs):
+                    matching_destinations += 1
+                protocol = next((a["value"].lower() for a in attrs if a["key"] == "protocol"), "udp")
+                if protocol != "tcp":
+                    raise ValueError("omfwd TLS remediation requires an explicitly configured TCP "
+                                     "transport; configure the site destination and trust first")
+                edits = []
+                additions = []
+                groups = [
+                    ("StreamDriver", ("streamdriver", "streamdriver.name"), None),
+                    ("StreamDriverMode", ("streamdrivermode", "streamdriver.mode", "tls"), None),
+                    ("StreamDriverAuthMode", ("streamdriverauthmode", "streamdriver.authmode", "tls.authmode"), None),
+                    ("StreamDriverPermittedPeers", ("streamdriverpermittedpeers",
+                     "streamdriverpermittedpeer", "streamdriver.permittedpeers",
+                     "streamdriver.permittedpeer", "tls.permittedpeer"), None),
+                ]
+                desired = ({"StreamDriverAuthMode": "x509/name", "StreamDriverPermittedPeers": peer}
+                           if setting == "auth" else {"StreamDriverMode": "1"}
+                           if setting == "tls" else {"StreamDriver": "ossl"}
+                           if setting == "driver" else {})
+                for canonical, aliases, _ in groups:
+                    found = [a for a in attrs if a["key"] in aliases]
+                    if any(a["raw"][:1] in ("[", "(", "{") for a in found):
+                        raise ValueError("Unsupported non-scalar forwarding security parameter")
+                    chosen = next((a for a in found if a["key"] == canonical.lower()),
+                                  found[0] if found else None)
+                    value = desired.get(canonical)
+                    if value is None and chosen is not None:
+                        value = chosen["value"]
+                        if chosen["key"] == "tls":
+                            if value.lower() not in ("on", "off"):
+                                raise ValueError("Unsupported legacy tls value")
+                            value = "1" if value.lower() == "on" else "0"
+                    if value is None:
+                        continue
+                    # Preserve a correct sole canonical assignment exactly, including spacing.
+                    if (len(found) == 1 and chosen["key"] == canonical.lower()
+                            and chosen["value"] == value):
+                        continue
+                    raw_value = (chosen["raw"] if canonical not in desired and chosen is not None
+                                 and chosen["key"] != "tls" else json.dumps(value, ensure_ascii=False))
+                    replacement = canonical + "=" + raw_value
+                    if found:
+                        first = found[0]
+                        edits.append((first["key_start"], first["key_end"], canonical))
+                        edits.append((first["value_start"], first["end"], raw_value))
+                        for redundant in found[1:]:
+                            prefix = body[redundant["start"]:redundant["value_start"]]
+                            comments = re.findall(r"/\*[\s\S]*?\*/|#[^\n]*(?:\n|$)", prefix)
+                            preserved = "\n" + "\n".join(comments) + "\n" if comments else ""
+                            edits.append((redundant["start"], redundant["end"], preserved))
+                    else:
+                        additions.append("  " + replacement + "\n")
+                for start, stop, replacement in sorted(edits, reverse=True):
+                    body = body[:start] + replacement + body[stop:]
+                if additions:
+                    if body and not body.endswith("\n"):
+                        body += "\n"
+                    body += "".join(additions)
+                changes.append((begin, end - 1, body))
+            for begin, end, body in reversed(changes):
+                text = text[:begin] + body + text[end:]
+            return text, actions, matching_destinations
+
+
+        if __name__ == "__main__":
+            from pathlib import Path
+            import stat
+            path, setting, peer = sys.argv[1:]
+            source = Path(path)
+            try:
+                metadata = source.stat()
+                with source.open(encoding="utf-8", newline="") as stream:
+                    original = stream.read()
+                content, actions, matching = transform(original, setting, peer)
+                result = {"content": content, "original": original, "actions": actions, "matching_destinations": matching,
+                          "mode": "%04o" % stat.S_IMODE(metadata.st_mode),
+                          "owner": str(metadata.st_uid), "group": str(metadata.st_gid)}
+            except (OSError, ValueError) as error:
+                result = {"error": str(source) + ": " + str(error), "actions": 0, "matching_destinations": 0}
+            print(json.dumps(result))
+
+      - "{{ item }}"
+      - "{{{ setting }}}"
+      - "{{ rsyslog_remote_loghost_address | default('') }}"
+  loop: "{{ (rsyslog_omfwd_main.files + rsyslog_omfwd_includes.files) | map(attribute='path') | list }}"
+  register: rsyslog_omfwd_prepared
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: "{{{ rule_title }}} - Require successful preparation"
+  ansible.builtin.assert:
+    that:
+      - rsyslog_omfwd_prepared.results | map(attribute='rc') | select('ne', 0) | list | length == 0
+    fail_msg: Forwarding configuration preparation failed; no files were changed.
+
+- name: "{{{ rule_title }}} - Collect configuration prerequisites"
+  ansible.builtin.set_fact:
+    rsyslog_omfwd_errors: "{{ rsyslog_omfwd_prepared.results | map(attribute='stdout') | map('from_json') | selectattr('error', 'defined') | map(attribute='error') | list }}"
+
+- name: "{{{ rule_title }}} - Require supported forwarding configuration"
+  ansible.builtin.assert:
+    that:
+      - rsyslog_omfwd_errors | length == 0
+    fail_msg: "{{ rsyslog_omfwd_errors | join('; ') }}"
+
+- name: "{{{ rule_title }}} - Require configured forwarding prerequisites"
+  ansible.builtin.assert:
+    that:
+      - rsyslog_omfwd_prepared.results | map(attribute='stdout') | map('from_json') | map(attribute='actions') | sum > 0
+{{% if setting in ["auth", "offload"] %}}
+      - rsyslog_remote_loghost_address | length > 0
+{{% endif %}}
+{{% if setting == "offload" %}}
+      - rsyslog_omfwd_prepared.results | map(attribute='stdout') | map('from_json') | map(attribute='matching_destinations') | sum > 0
+{{% endif %}}
+    fail_msg: >-
+      Configure an explicit TCP omfwd action and site TLS trust before applying
+      this rule. The configured remote host must match a supported destination
+      for the offloading rule. No supported forwarding prerequisite was found;
+      existing configuration has been preserved.
+
+- name: "{{{ rule_title }}} - Apply and validate forwarding updates"
+  block:
+    - name: "{{{ rule_title }}} - Apply forwarding configuration"
+      ansible.builtin.copy:
+        dest: "{{ item.item }}"
+        content: "{{ (item.stdout | from_json).content }}"
+        mode: "{{ (item.stdout | from_json).mode }}"
+        owner: "{{ (item.stdout | from_json).owner }}"
+        group: "{{ (item.stdout | from_json).group }}"
+      loop: "{{ rsyslog_omfwd_prepared.results }}"
+      register: rsyslog_omfwd_edits
+      no_log: true
+
+    - name: "{{{ rule_title }}} - Validate complete rsyslog configuration"
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/rsyslogd
+          - -N1
+      changed_when: false
+      when:
+        - not ansible_check_mode
+        - rsyslog_omfwd_prepared.results | map(attribute='stdout') | map('from_json') | map(attribute='actions') | sum > 0
+
+  rescue:
+    - name: "{{{ rule_title }}} - Restore configuration after validation failure"
+      ansible.builtin.copy:
+        dest: "{{ item.item }}"
+        content: "{{ (item.stdout | from_json).original }}"
+        mode: "{{ (item.stdout | from_json).mode }}"
+        owner: "{{ (item.stdout | from_json).owner }}"
+        group: "{{ (item.stdout | from_json).group }}"
+      loop: "{{ rsyslog_omfwd_prepared.results }}"
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: "{{{ rule_title }}} - Report forwarding validation failure"
+      ansible.builtin.fail:
+        msg: >-
+          Forwarding configuration did not pass native validation. Original
+          files were restored. Check rsyslog syntax, TLS transport packages,
+          and site trust files before retrying.
+
+- name: "{{{ rule_title }}} - Activate validated forwarding configuration"
+  ansible.builtin.service:
+    name: rsyslog
+    state: restarted
+  when:
+    - rsyslog_omfwd_edits is changed
+{{%- endmacro %}}

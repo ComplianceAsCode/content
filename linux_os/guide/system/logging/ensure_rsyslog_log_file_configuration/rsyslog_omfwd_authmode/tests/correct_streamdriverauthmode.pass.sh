@@ -11,6 +11,6 @@ action(type="omfwd"
        StreamDriver="ossl"
        StreamDriverMode="1"
        StreamDriverAuthMode="x509/name"
-       StreamDriverPermittedPeer="remote.system.com"
-       tls="on")
+       StreamDriverPermittedPeers="remote.system.com"
+      )
 EOF

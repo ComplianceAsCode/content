@@ -9,6 +9,5 @@ action(type="omfwd"
        Target="remote.system.com"
        port="6514"
        StreamDriver="ossl"
-       StreamDriverMode="1"
-       tls="on")
+       StreamDriverMode="1" StreamDriverPermittedPeers="remote.system.com")
 EOF
