@@ -340,6 +340,8 @@ For example, building `ocp4` with the manifest above reduces the data stream fro
 
 The products to build are taken from the manifest, so no product is given as an argument; `--config` cannot be combined with product arguments.
 The manifest is validated before the build starts, and `--config` cannot be combined with `--thin` or `--rule-id`.
+It must conform to `shared/schemas/build_manifest.json`, so unknown keys, such as `profile` instead of `profiles`, are reported as errors instead of being ignored.
+This check needs the Python module `jsonschema` (`pip install jsonschema` or the `python3-jsonschema` package).
 
 `utils/build_ds_container.py` accepts the same `--config` option, so a content image and its ProfileBundles can be created from the selected profiles only.
 The products, and the ProfileBundles created for them, are then taken from the manifest instead of `--product`.

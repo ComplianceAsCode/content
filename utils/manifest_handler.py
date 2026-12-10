@@ -9,18 +9,21 @@ Example manifest:
         profiles: [cis, stig]
       - name: rhcos4        # no "profiles": build every profile
 
-The manifest is validated against products/<product>/profiles/. The result is
-either the list of products or the CMake definitions that restrict each
-product to its listed profiles.
+The manifest is validated against shared/schemas/build_manifest.json, which
+rejects unknown keys and wrong types, and then against products/<product>/ for
+the products and profiles that exist. The result is either the list of products
+or the CMake definitions that restrict each product to its listed profiles.
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+SCHEMA_PATH = REPO_ROOT / "shared" / "schemas" / "build_manifest.json"
 
 
 def _available_profiles(repo_root, product):
@@ -28,49 +31,75 @@ def _available_profiles(repo_root, product):
     return {p.stem for p in profiles_dir.glob("*.profile")}
 
 
-def _normalize_profiles(product, profiles):
-    if profiles is None or profiles == "all":
-        return []
-    if not isinstance(profiles, list) or not profiles or not all(
-            isinstance(p, str) for p in profiles):
+def _schema_error_path(error):
+    path = "manifest"
+    for part in error.absolute_path:
+        path += "[%d]" % part if isinstance(part, int) else ".%s" % part
+    return path
+
+
+def _validate_schema(manifest, path):
+    """Raise ValueError listing every way in which the manifest breaks the schema."""
+    try:
+        import jsonschema
+    except ImportError:
         raise ValueError(
-            "Product '%s': 'profiles' must be a non-empty list of profile IDs; "
-            "omit it or use 'all' to build every profile" % product)
-    return profiles
+            "The Python module 'jsonschema' is needed to validate the manifest. "
+            "Install it with 'pip install jsonschema' or the python3-jsonschema package")
+    with open(SCHEMA_PATH, "r") as f:
+        schema = json.load(f)
+    errors = sorted(
+        jsonschema.Draft7Validator(schema).iter_errors(manifest),
+        key=lambda e: [str(part) for part in e.absolute_path])
+    if not errors:
+        return
+    lines = []
+    for error in errors:
+        message = error.message
+        if error.context:
+            message += " (%s)" % jsonschema.exceptions.best_match(error.context).message
+        lines.append("  %s: %s" % (_schema_error_path(error), message))
+    raise ValueError(
+        "%s does not conform to %s:\n%s"
+        % (path, SCHEMA_PATH.relative_to(REPO_ROOT), "\n".join(lines)))
 
 
 def load_manifest(path, repo_root=REPO_ROOT):
     """Return {product: [profile IDs]} from the manifest at path.
 
     An empty list means that the product is not restricted to any profile.
-    Raise ValueError if the manifest is malformed or names an unknown product
-    or profile.
+    Raise ValueError, listing every problem found, if the manifest does not
+    conform to the schema or names a duplicated or unknown product or profile.
     """
     with open(path, "r") as f:
         manifest = yaml.safe_load(f)
-
-    entries = manifest.get("products") if isinstance(manifest, dict) else None
-    if not isinstance(entries, list) or not entries:
-        raise ValueError("Manifest must contain a non-empty 'products' list")
+    _validate_schema(manifest, path)
 
     selection = {}
-    for entry in entries:
-        name = entry.get("name") if isinstance(entry, dict) else None
-        if not isinstance(name, str) or not name:
-            raise ValueError("Each product entry must have a 'name'")
-        if name in selection:
-            raise ValueError("Product '%s' is listed more than once" % name)
+    seen = set()
+    errors = []
+    for entry in manifest["products"]:
+        name = entry["name"]
+        if name in seen:
+            errors.append("Product '%s' is listed more than once" % name)
+            continue
+        seen.add(name)
         if not (repo_root / "products" / name / "product.yml").is_file():
-            raise ValueError("Product '%s' not found in products/" % name)
+            errors.append("Product '%s' not found in products/" % name)
+            continue
 
-        profiles = _normalize_profiles(name, entry.get("profiles"))
+        profiles = entry.get("profiles")
+        profiles = [] if profiles in (None, "all") else profiles
         available = _available_profiles(repo_root, name)
         for profile in profiles:
             if profile not in available:
-                raise ValueError(
+                errors.append(
                     "Profile '%s' not found in product '%s'. Available profiles: %s"
                     % (profile, name, ", ".join(sorted(available))))
         selection[name] = profiles
+    if errors:
+        raise ValueError(
+            "%s is not valid:\n%s" % (path, "\n".join("  %s" % e for e in errors)))
     return selection
 
 
