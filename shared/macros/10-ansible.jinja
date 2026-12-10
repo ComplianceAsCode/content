@@ -618,7 +618,7 @@ to the end of the file without enabling immutability.
 {{% else %}}
     line: "-w {{{ path }}} -p {{{ permissions }}} -k {{{ key }}}"
 {{% endif %}}
-    insertbefore: '^\s*-e\s+2\s*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
     firstmatch: true
     create: yes
     mode: '0600'
@@ -664,7 +664,7 @@ The following macro remediates one audit watch rule in :code:`/etc/audit/audit.r
 {{% endif %}}
     state: present
     dest: /etc/audit/audit.rules
-    insertbefore: '^\s*-e\s+2\s*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
     firstmatch: true
     create: yes
     mode: '0600'
@@ -760,7 +760,7 @@ The macro requires following parameters:
   ansible.builtin.lineinfile:
     path: '{{ audit_file }}'
     line: "{{{ action_arch_filters }}}{{{ syscall_flag }}}{{ syscalls | join(',') }}{{{ other_filters }}}{{{ auid_filters}}} -F key={{{ key }}}"
-    insertbefore: '^\s*-e\s+2\s*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
     firstmatch: true
     create: true
     mode: g-rwx,o-rwx
@@ -840,7 +840,7 @@ The following macro remediates Audit syscall rule in :code:`/etc/audit/audit.rul
   ansible.builtin.lineinfile:
     path: '{{ audit_file }}'
     line: "{{{ action_arch_filters }}}{{{ syscall_flag }}}{{ syscalls | join(',') }}{{{ other_filters }}}{{{ auid_filters}}} -F key={{{ key }}}"
-    insertbefore: '^\s*-e\s+2\s*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
     firstmatch: true
     create: true
     mode: g-rwx,o-rwx

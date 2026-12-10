@@ -33,7 +33,7 @@
 
 - name: Update /etc/audit/rules.d/privileged.rules to audit privileged functions
   ansible.builtin.lineinfile:
-    insertbefore: '^\s*-e\s+2\s*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
     firstmatch: true
     path: /etc/audit/rules.d/privileged.rules
     line: "{{  item.rule  }}"
@@ -48,7 +48,7 @@
 
 - name: Update /etc/audit/audit.rules to audit privileged functions
   ansible.builtin.lineinfile:
-    insertbefore: '^\s*-e\s+2\s*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
     firstmatch: true
     path: /etc/audit/audit.rules
     line: "{{  item.rule  }}"

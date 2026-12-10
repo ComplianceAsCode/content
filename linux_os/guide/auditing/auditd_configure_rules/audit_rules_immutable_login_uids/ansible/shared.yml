@@ -13,7 +13,7 @@
 
 - name: "{{{ rule_title }}}: Configure immutable login UIDs in /etc/audit/audit.rules"
   ansible.builtin.lineinfile:
-    insertbefore: '^\s*-e\s+2\s*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
     firstmatch: true
     path: '/etc/audit/audit.rules'
     line: '--loginuid-immutable'
@@ -33,7 +33,7 @@
 
     - name: "{{{ rule_title }}}: set immutable login UIDS in /etc/audit/rules.d/immutable.rules"
       ansible.builtin.lineinfile:
-        insertbefore: '^\s*-e\s+2\s*$'
+        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
         firstmatch: true
         path: '/etc/audit/rules.d/immutable.rules'
         line: '--loginuid-immutable'

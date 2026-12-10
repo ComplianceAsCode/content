@@ -150,18 +150,22 @@ def test_combined_audit_remediations_are_idempotent(tmp_path, remediations, load
     assert_immutable_last(audit)
 
 
-@pytest.mark.parametrize("initial", ["", "-e 2\n"])
-def test_audit_writers_do_not_enable_disabled_immutability(tmp_path, remediations, initial):
-    audit = prepare_audit_tree(tmp_path, "augenrules", initial)
+@pytest.mark.parametrize("loader", ["auditctl", "augenrules"])
+@pytest.mark.parametrize("initial", ["", "-e 2\n", "-e2\n", " \t-e\t2 \t\n"],
+                         ids=["missing", "spaced", "compact", "tabs"])
+def test_audit_writers_do_not_enable_disabled_immutability(
+        tmp_path, remediations, loader, initial):
+    audit = prepare_audit_tree(tmp_path, loader, initial)
     immutable, writers = remediations
     tasks = [{"name": "Disabled immutable control", "block": immutable, "when": False}] + writers
 
     assert run_remediations(tmp_path, tasks) > 0
     for path in (audit / "audit.rules", audit / "rules.d/immutable.rules"):
         lines = directives(path)
-        assert ("-e 2" in lines) == bool(initial)
+        markers = [line for line in lines if re.fullmatch(r"-e[ \t]*2", line)]
+        assert markers == ([initial.strip()] if initial else [])
         if initial:
-            assert lines[-1] == "-e 2"
+            assert lines[-1] == initial.strip()
     assert run_remediations(tmp_path, tasks) == 0
 
 
@@ -180,7 +184,8 @@ def test_audit_ordering_check_mode(tmp_path, remediations):
 
 def render_audit_source(relative_path, product="rhel8", **extra_variables):
     variables = ssg.jinja.load_macros(dict(
-        extra_variables, product=product, rule_title="Audit ordering", uid_min="1000", auid="1000"))
+        extra_variables, product=product, rule_title="Audit ordering",
+        uid_min="1000", auid="1000"))
     rendered = ssg.jinja.process_file(str(ROOT / relative_path), variables)
     # Supply selected XCCDF values through play variables in this standalone harness.
     rendered = re.sub(r'<sub idref="([^"]+)"\s*/>', r'{{ \1 }}', rendered)
@@ -188,26 +193,32 @@ def render_audit_source(relative_path, product="rhel8", **extra_variables):
 
 
 @pytest.mark.parametrize("product", ["rhel8", "rhel9", "rhel10"])
-def test_handwritten_audit_writers_preserve_immutability(tmp_path, remediations, product):
-    audit = prepare_audit_tree(tmp_path, "augenrules", "")
+@pytest.mark.parametrize("initial", ["", "-e 2\n", "-e2\n", " \t-e\t2 \t\n"],
+                         ids=["missing", "spaced", "compact", "tabs"])
+def test_handwritten_audit_writers_preserve_immutability(tmp_path, remediations, product, initial):
+    audit = prepare_audit_tree(tmp_path, "augenrules", initial)
     immutable, _ = remediations
-    tasks = list(immutable)
+    tasks = list(immutable) if not initial else []
     shared_rules = ["audit_rules_cron_execution", "audit_rules_suid_privilege_function",
                     "audit_rules_suid_auid_privilege_function"]
     rule_paths = [AUDIT_RULES / name / "ansible/shared.yml" for name in shared_rules]
     if product == "rhel9":
         rule_paths.extend(AUDIT_RULES / "audit_login_events" / name / "ansible/rhel9.yml"
-                          for name in ["audit_rules_login_events_faillock", "audit_rules_login_events_lastlog"])
+                          for name in ["audit_rules_login_events_faillock",
+                                       "audit_rules_login_events_lastlog"])
     if product in ("rhel9", "rhel10"):
-        rule_paths.extend(AUDIT_RULES / "audit_privileged_commands" / name / "ansible" / (product + ".yml")
-                          for name in ["audit_rules_privileged_commands_gpasswd", "audit_rules_privileged_commands_passwd"])
+        rule_paths.extend(
+            AUDIT_RULES / "audit_privileged_commands" / name / "ansible" / (product + ".yml")
+            for name in ["audit_rules_privileged_commands_gpasswd",
+                         "audit_rules_privileged_commands_passwd"])
     for path in rule_paths:
         # Service discovery and restarts are outside this file-order regression.
         # Supply those facts and run the actual set_fact and lineinfile tasks.
         rendered = render_audit_source(path.relative_to(ROOT), product)
         tasks.extend(task for task in rendered
                      if "ansible.builtin.set_fact" in task or "ansible.builtin.lineinfile" in task)
-    privileged_path = AUDIT_RULES / "audit_privileged_commands/audit_rules_privileged_commands/ansible/shared.yml"
+    privileged_path = AUDIT_RULES / (
+        "audit_privileged_commands/audit_rules_privileged_commands/ansible/shared.yml")
     privileged = render_audit_source(privileged_path.relative_to(ROOT), product)
     tasks.extend(task for task in privileged if "block" in task)
     variables = {
@@ -220,7 +231,7 @@ def test_handwritten_audit_writers_preserve_immutability(tmp_path, remediations,
 
     assert run_remediations(tmp_path, tasks, variables=variables) > 0
     lines = directives(audit / "audit.rules")
-    assert lines[-1] == "-e 2"
+    assert lines[-1] == (initial.strip() or "-e 2")
     assert any("-F path=/usr/bin/test-privileged" in line for line in lines)
     assert any("-S execve" in line for line in lines)
     assert run_remediations(tmp_path, tasks, variables=variables) == 0
@@ -240,17 +251,20 @@ def test_failure_mode_writer_preserves_immutability(tmp_path, remediations):
     assert run_remediations(tmp_path, immutable) == 0
 
 
-def test_syscall_events_template_preserves_existing_immutability(tmp_path):
-    audit = prepare_audit_tree(tmp_path, "augenrules", "-e 2\n")
+@pytest.mark.parametrize("initial", ["-e 2\n", "-e2\n", " \t-e\t2 \t\n"],
+                         ids=["spaced", "compact", "tabs"])
+def test_syscall_events_template_preserves_existing_immutability(tmp_path, initial):
+    audit = prepare_audit_tree(tmp_path, "augenrules", initial)
     targets = [audit / "rules.d/privileged.rules", audit / "rules.d/audit.rules"]
     for target in targets:
-        target.write_text("-e 2\n")
+        target.write_text(initial)
         target.chmod(0o600)
-    tasks = render_audit_source("shared/templates/audit_rules_syscall_events/ansible.template", ATTR="chmod")
+    tasks = render_audit_source(
+        "shared/templates/audit_rules_syscall_events/ansible.template", ATTR="chmod")
     variables = {"ansible_architecture": "x86_64"}
     assert run_remediations(tmp_path, tasks, variables=variables) > 0
     for target in targets:
         lines = directives(target)
-        assert lines[-1] == "-e 2"
+        assert lines[-1] == initial.strip()
         assert len([line for line in lines if "-S chmod" in line]) == 2
     assert run_remediations(tmp_path, tasks, variables=variables) == 0

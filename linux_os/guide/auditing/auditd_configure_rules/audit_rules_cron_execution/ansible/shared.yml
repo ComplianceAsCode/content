@@ -29,7 +29,7 @@
 
 - name: "{{{ rule_title }}} - Update /etc/audit/rules.d/cron_exec.rules to audit cron execution"
   ansible.builtin.lineinfile:
-    insertbefore: '^\s*-e\s+2\s*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
     firstmatch: true
     path: /etc/audit/rules.d/cron_exec.rules
     line: "{{  item.rule  }}"
@@ -43,7 +43,7 @@
 
 - name: "{{{ rule_title }}} - Update /etc/audit/audit.rules to audit cron execution"
   ansible.builtin.lineinfile:
-    insertbefore: '^\s*-e\s+2\s*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
     firstmatch: true
     path: /etc/audit/audit.rules
     line: "{{  item.rule  }}"
