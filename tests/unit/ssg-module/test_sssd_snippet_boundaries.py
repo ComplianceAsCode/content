@@ -52,17 +52,19 @@ def execute(tasks, tmp_path, variables=None, check=False):
     ("sssd_enable_smartcards", "pam_cert_auth", "True"),
     ("sssd_offline_cred_expiration", "offline_credentials_expiration", "1"),
 ])
-def test_snippet_preserves_sections_and_neighbors(tmp_path, rule, option, value):
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n"])
+def test_snippet_preserves_sections_and_neighbors(tmp_path, rule, option, value, line_ending):
     snippet = tmp_path / "etc/sssd/conf.d/local.conf"
     snippet.parent.mkdir(parents=True)
     original = "[sssd]\nservices = nss, pam\n[pam]\n%s = 0\npam_verbosity = 2\n# %s = ignored\n" % (option, option)
-    snippet.write_text(original)
+    original = original.replace("\n", line_ending)
+    snippet.write_bytes(original.encode())
     tasks = render("linux_os/guide/services/sssd/" + rule + "/ansible/shared.yml", tmp_path)
     tasks = [t for t in tasks if t.get("register") == "sssd_conf_d_files" or "ansible.builtin.replace" in t]
     assert execute(tasks, tmp_path, check=True) > 0
-    assert snippet.read_text() == original
+    assert snippet.read_bytes() == original.encode()
     assert execute(tasks, tmp_path) > 0
-    result = snippet.read_text()
+    result = snippet.read_bytes().decode().replace("\r\n", "\n")
     assert "[sssd]\nservices = nss, pam\n[pam]\n" in result
     assert option + " = " + value in result
     assert "pam_verbosity = 2\n# " + option + " = ignored" in result
