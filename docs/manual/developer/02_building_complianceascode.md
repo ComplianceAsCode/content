@@ -338,8 +338,7 @@ Only the selected profiles are built, and so are only the rules, variables, grou
 For products with CEL content, only the CEL profiles listed in the manifest are included, together with the rules they select.
 For example, building `ocp4` with the manifest above reduces the data stream from 34 profiles and 357 rules to the `cis` profile and its 96 rules.
 
-Without product arguments, every product in the manifest is built.
-Products given as arguments choose which of the products in the manifest are built instead, for example `./build_product ocp4 --config my-manifest.yml`; a product that is not in the manifest is an error.
+The products to build are taken from the manifest, so no product is given as an argument; `--config` cannot be combined with product arguments.
 The manifest is validated before the build starts, and `--config` cannot be combined with `--thin` or `--rule-id`.
 
 `utils/build_ds_container.py` accepts the same `--config` option, so a content image and its ProfileBundles can be created from the selected profiles only.
