@@ -6,21 +6,47 @@
 
 {{%- set files = ["bash_logout", "bash_profile", "bashrc", "cshrc", "tcshrc", ] %}}
 
-{{%- for file in files %}}
-    {{% set dest_path = "/root/." ~  file -%}}
-    {{% set source_path = "/usr/share/rootfiles/." ~ file -%}}
-    {{% set new_line = "C " ~ dest_path ~ " 600 root root - "  ~ source_path  %}}
 - name: "{{{ rule_title }}} - Find configuration files"
   ansible.builtin.find:
     paths: /etc/tmpfiles.d/
     file_type: file
     patterns: '*.conf'
-  register: {{{ rule_id }}}_{{{ file }}}_found_files
-- name: "{{{ rule_title }}} - Remove existing configuration"
+  register: {{{ rule_id }}}_found_files
+
+{{% for file in files %}}
+    {{%- set dest_path = "/root/." ~ file -%}}
+    {{%- set source_path = "/usr/share/rootfiles/." ~ file -%}}
+    {{%- set new_line = "C " ~ dest_path ~ " 600 root root - " ~ source_path %}}
+- name: "{{{ rule_title }}} - Remove {{{ dest_path }}} configuration from other files"
   ansible.builtin.lineinfile:
     path: "{{ item.path }}"
-    regexp: '^C\s+/root/\.{{{ file }}}.+$'
+    regexp: '^[ \t]*C[ \t]+/root/\.{{{ file }}}([ \t]+|$)'
     state: absent
-  loop: "{{ {{{ rule_id }}}_{{{ file }}}_found_files.files }}"
-{{{ ansible_lineinfile(msg='', path='/etc/tmpfiles.d/rootfiles.conf', mode='0644', new_line=new_line, create='yes', state='present', insert_after='', insert_before='', regex=source_path, rule_title=rule_title)  -}}}
+  loop: "{{ {{{ rule_id }}}_found_files.files }}"
+  when: item.path != '/etc/tmpfiles.d/rootfiles.conf'
+
+- name: "{{{ rule_title }}} - Count {{{ dest_path }}} entries in rootfiles.conf"
+  ansible.builtin.lineinfile:
+    path: /etc/tmpfiles.d/rootfiles.conf
+    regexp: '^[ \t]*C[ \t]+/root/\.{{{ file }}}([ \t]+|$)'
+    state: absent
+  check_mode: true
+  changed_when: false
+  register: {{{ rule_id }}}_{{{ file }}}_entries
+
+- name: "{{{ rule_title }}} - Remove duplicate {{{ dest_path }}} entries from rootfiles.conf"
+  ansible.builtin.lineinfile:
+    path: /etc/tmpfiles.d/rootfiles.conf
+    regexp: '^[ \t]*C[ \t]+/root/\.{{{ file }}}([ \t]+|$)'
+    state: absent
+  when: ({{{ rule_id }}}_{{{ file }}}_entries.found | default(0)) > 1
+
+- name: "{{{ rule_title }}} - Configure {{{ dest_path }}} in rootfiles.conf"
+  ansible.builtin.lineinfile:
+    path: /etc/tmpfiles.d/rootfiles.conf
+    regexp: '^[ \t]*C[ \t]+/root/\.{{{ file }}}([ \t]+|$)'
+    line: '{{{ new_line }}}'
+    state: present
+    create: true
+    mode: '0644'
 {{%- endfor %}}
