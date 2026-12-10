@@ -276,6 +276,7 @@ value: :code:`Setting={{ varname1 }}`
 - name: "{{{ rule_title }}} - Record SSH configuration before remediation"
   ansible.builtin.stat:
     path: {{{ sshd_main_config }}}
+    follow: true
     get_checksum: true
   register: _sshd_main_before
 {{% if config_is_distributed == "true" %}}
@@ -286,6 +287,13 @@ value: :code:`Setting={{ varname1 }}`
     recurse: false
     get_checksum: true
   register: _sshd_dropins_before
+# find lists regular files; the managed drop-in can itself be a symlink.
+- name: "{{{ rule_title }}} - Record managed SSH drop-in content before remediation"
+  ansible.builtin.stat:
+    path: {{{ sshd_drop_in_dir ~ "/" ~ (config_basename or sshd_hardening_config_basename) }}}
+    follow: true
+    get_checksum: true
+  register: _sshd_managed_before
 {{% endif %}}
 {{% endif %}}
 {{% if product in ["ol8", "ol9"] %}}
@@ -326,6 +334,7 @@ value: :code:`Setting={{ varname1 }}`
 - name: "{{{ rule_title }}} - Record SSH configuration after remediation"
   ansible.builtin.stat:
     path: {{{ sshd_main_config }}}
+    follow: true
     get_checksum: true
   register: _sshd_main_after
 {{% if config_is_distributed == "true" %}}
@@ -336,6 +345,12 @@ value: :code:`Setting={{ varname1 }}`
     recurse: false
     get_checksum: true
   register: _sshd_dropins_after
+- name: "{{{ rule_title }}} - Record managed SSH drop-in content after remediation"
+  ansible.builtin.stat:
+    path: {{{ sshd_drop_in_dir ~ "/" ~ (config_basename or sshd_hardening_config_basename) }}}
+    follow: true
+    get_checksum: true
+  register: _sshd_managed_after
 {{% endif %}}
 - name: "{{{ rule_title }}} - Activate changed SSH configuration"
   block:
@@ -372,6 +387,7 @@ value: :code:`Setting={{ varname1 }}`
     - >-
         _sshd_main_before.stat.checksum | default('') != _sshd_main_after.stat.checksum | default('')
 {{% if config_is_distributed == "true" %}}
+        or _sshd_managed_before.stat.checksum | default('') != _sshd_managed_after.stat.checksum | default('')
         or (_sshd_dropins_before.files | sort(attribute='path') | map(attribute='path') | list)
            != (_sshd_dropins_after.files | sort(attribute='path') | map(attribute='path') | list)
         or (_sshd_dropins_before.files | sort(attribute='path') | map(attribute='checksum') | list)
