@@ -10,5 +10,5 @@ action(type="omfwd"
        StreamDriver="ossl"
        StreamDriverMode="1"
        StreamDriverAuthMode="x509/name"
-       tls="on")
+      )
 EOF

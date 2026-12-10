@@ -7,6 +7,5 @@ action(type="omfwd"
        protocol="tcp"
        Target="remote.system.com"
        port="6514"
-       StreamDriverMode="1"
-       tls="on")
+       StreamDriverMode="1")
 EOF

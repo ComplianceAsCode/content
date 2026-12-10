@@ -1,19 +1,15 @@
 <def-group>
     <definition class="compliance" id="{{{ rule_id }}}" version="1">
         {{{ oval_metadata("Rsyslog omfwd action must use an explicit TLS stream driver.", rule_title=rule_title) }}}
-        <criteria operator="OR">
-            <criterion comment="No omfwd action blocks are configured"
-                        test_ref="test_{{{ rule_id }}}_no_omfwd" />
-            <criterion comment="All omfwd action blocks define StreamDriver as gtls or ossl"
-                        test_ref="test_{{{ rule_id }}}_streamdriver" />
+        <criteria operator="AND">
+            <criterion comment="No malformed action blocks are active" test_ref="test_{{{ rule_id }}}_no_malformed_actions" />
+            <criterion comment="No unsupported legacy forwarding is active" test_ref="test_{{{ rule_id }}}_no_legacy_forwarding" />
+            <criterion comment="Configured modern forwarding actions use TCP" test_ref="test_{{{ rule_id }}}_protocol" />
+            <criterion comment="No invalid or repeated security parameters" test_ref="test_{{{ rule_id }}}_invalid_parameters" negate="true" />
+            <criterion comment="All modern forwarding actions satisfy this control" test_ref="test_{{{ rule_id }}}_streamdriver" />
         </criteria>
     </definition>
 
-    <ind:textfilecontent54_test id="test_{{{ rule_id }}}_no_omfwd"
-        comment="Verify no omfwd action blocks exist"
-        check_existence="none_exist" check="all" version="1">
-        <ind:object object_ref="obj_{{{ rule_id }}}_omfwd" />
-    </ind:textfilecontent54_test>
 
     <ind:textfilecontent54_test id="test_{{{ rule_id }}}_streamdriver"
         comment="Verify all omfwd action blocks have StreamDriver set to gtls or ossl"
@@ -23,14 +19,54 @@
     </ind:textfilecontent54_test>
 
     <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_omfwd" version="1">
-        <ind:behaviors singleline="true" />
+        <ind:behaviors singleline="true" multiline="true" />
         <ind:filepath operation="pattern match">^/etc/rsyslog\.(conf|d/.+\.conf)$</ind:filepath>
-        <ind:pattern operation="pattern match">^\s*action\((?i)type(?-i)="omfwd"(.+?)\)</ind:pattern>
+        <ind:pattern operation="pattern match">(?:(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*))(*SKIP)(*F)|(?&lt;![\w.$])(?i:action)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*\((?=(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:type)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*["']omfwd["'])((?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*)\)</ind:pattern>
         <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
     </ind:textfilecontent54_object>
 
     <ind:textfilecontent54_state id="state_{{{ rule_id }}}_streamdriver"
         comment="StreamDriver must be gtls or ossl" version="1">
-        <ind:subexpression datatype="string" operation="pattern match">[\S\s]*\s(?i)streamdriver(?-i)\s*=\s*"(gtls|ossl)"</ind:subexpression>
+        <ind:subexpression datatype="string" operation="pattern match">^(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:streamdriver|streamdriver[.]name)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*["'](?:gtls|ossl)["']</ind:subexpression>
     </ind:textfilecontent54_state>
+    <ind:textfilecontent54_test id="test_{{{ rule_id }}}_invalid_parameters"
+        comment="Reject any invalid or repeated forwarding security parameter"
+        check_existence="at_least_one_exists" check="at least one" version="1">
+        <ind:object object_ref="obj_{{{ rule_id }}}_omfwd" />
+        <ind:state state_ref="state_{{{ rule_id }}}_invalid_parameters" />
+    </ind:textfilecontent54_test>
+    <ind:textfilecontent54_state id="state_{{{ rule_id }}}_invalid_parameters" version="1">
+        <ind:subexpression datatype="string" operation="pattern match">^(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:(?:tls(?:[.]authmode|[.]permittedpeer)?|streamdriver[.](?:mode|authmode|permittedpeers?)|streamdriverpermittedpeer))(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=|^(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:type)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:type)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=|^(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:protocol)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:protocol)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=|^(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:(?:streamdriver|streamdriver[.]name))(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:(?:streamdriver|streamdriver[.]name))(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=|^(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:(?:streamdrivermode|streamdriver[.]mode))(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:(?:streamdrivermode|streamdriver[.]mode))(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=|^(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:streamdriverauthmode)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:streamdriverauthmode)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=|^(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:streamdriverpermittedpeers)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:streamdriverpermittedpeers)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=|^(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:target)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:target)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=</ind:subexpression>
+    </ind:textfilecontent54_state>
+    <ind:textfilecontent54_test id="test_{{{ rule_id }}}_protocol"
+        comment="Require TCP transport for all configured forwarding actions"
+        check_existence="at_least_one_exists" check="all" version="1">
+        <ind:object object_ref="obj_{{{ rule_id }}}_omfwd" />
+        <ind:state state_ref="state_{{{ rule_id }}}_protocol" />
+    </ind:textfilecontent54_test>
+    <ind:textfilecontent54_state id="state_{{{ rule_id }}}_protocol" version="1">
+        <ind:subexpression datatype="string" operation="pattern match">^(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:protocol)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*["']tcp["']</ind:subexpression>
+    </ind:textfilecontent54_state>
+    <ind:textfilecontent54_test id="test_{{{ rule_id }}}_no_malformed_actions"
+        comment="Reject active action blocks with incomplete syntax"
+        check_existence="none_exist" check="all" version="1">
+        <ind:object object_ref="obj_{{{ rule_id }}}_malformed_actions" />
+    </ind:textfilecontent54_test>
+    <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_malformed_actions" version="1">
+        <ind:behaviors singleline="true" multiline="true" />
+        <ind:filepath operation="pattern match">^/etc/rsyslog\.(conf|d/.+\.conf)$</ind:filepath>
+        <ind:pattern operation="pattern match">(?:(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*))(*SKIP)(*F)|(?&lt;![\w.$])(?i:action)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*\((?!(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*\))</ind:pattern>
+        <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
+    </ind:textfilecontent54_object>
+    <ind:textfilecontent54_test id="test_{{{ rule_id }}}_no_legacy_forwarding"
+        comment="Require explicit migration of active legacy forwarding"
+        check_existence="none_exist" check="all" version="1">
+        <ind:object object_ref="obj_{{{ rule_id }}}_legacy_forwarding" />
+    </ind:textfilecontent54_test>
+    <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_legacy_forwarding" version="1">
+        <ind:behaviors singleline="true" multiline="true" />
+        <ind:filepath operation="pattern match">^/etc/rsyslog\.(conf|d/.+\.conf)$</ind:filepath>
+        <ind:pattern operation="pattern match">(?:(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*))(*SKIP)(*F)|(?:^|[\s{;}])@@?[^\s;}]+|\b(?:then|else)[ \t]*@@?[^\s;}]+</ind:pattern>
+        <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
+    </ind:textfilecontent54_object>
 </def-group>

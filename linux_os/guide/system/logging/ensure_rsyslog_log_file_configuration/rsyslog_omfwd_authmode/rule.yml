@@ -11,12 +11,16 @@ description: |-
     <tt>ossl</tt> network stream driver, which leverages the OpenSSL library
     for Transport Layer Security (TLS) to securely encrypt and off-load auditing.
     <br /><br />
-    The <tt>streamdriver.authmode="x509/name"</tt> (or <tt>tls.authmode="x509/name"</tt>)
+    The <tt>StreamDriverAuthMode="x509/name"</tt>
     parameter must be set in each <tt>omfwd</tt> action rule to authenticate
     the remote logging server and prevent man-in-the-middle attacks.
-    Additionally, the <tt>streamdriver.permittedpeer</tt> (or
-    <tt>tls.permittedpeer</tt>) parameter should be configured with the
+    Additionally, the <tt>StreamDriverPermittedPeers</tt> parameter must contain the
     expected server name.
+    <br /><br />
+    Configure the site destination, TCP transport, TLS stream driver, encryption
+    mode, and trusted CA before applying automated remediation. Legacy
+    <tt>@</tt>/<tt>@@</tt> forwarding requires an explicit migration to modern
+    <tt>omfwd</tt> actions. The remediation preserves existing destinations.
     <br /><br />
     Example configuration in <tt>/etc/rsyslog.d/99-forwarding.conf</tt>:
     <pre>action(
@@ -24,9 +28,15 @@ description: |-
       target="{{{ xccdf_value("rsyslog_remote_loghost_address") }}}"
       protocol="tcp"
       port="6514"
-      streamdriver.authmode="x509/name"
-      streamdriver.permittedpeer="{{{ xccdf_value("rsyslog_remote_loghost_address") }}}"
+      StreamDriverAuthMode="x509/name"
+      StreamDriverPermittedPeers="{{{ xccdf_value("rsyslog_remote_loghost_address") }}}"
     )</pre>
+    <br /><br />
+    Automated assessment and remediation cover regular <tt>/etc/rsyslog.conf</tt>
+    and direct <tt>/etc/rsyslog.d/*.conf</tt> files. They do not resolve arbitrary
+    external or nested include trees. Inventory and review those site layouts
+    separately before relying on the automated result; native syntax validation
+    alone does not establish secure forwarding in those included files.
 
 rationale: |-
     Information stored in one location is vulnerable to accidental or
@@ -57,22 +67,20 @@ ocil: |-
     Search for active authmode and permittedpeer configurations within
     "omfwd" action blocks with the following command:
 
-    <pre>$ sudo grep -rE 'streamdriver.authmode|streamdriver.permittedpeer|tls.authmode|tls.permittedpeer' /etc/rsyslog.conf /etc/rsyslog.d/</pre>
+    <pre>$ sudo grep -rE 'StreamDriverAuthMode|StreamDriverPermittedPeers' /etc/rsyslog.conf /etc/rsyslog.d/</pre>
 
     If an active TCP-based "omfwd" forwarding rule exists on the system
     but the command above returns no active configuration lines with
     a value of "x509/name" for authmode, or if all results are commented
     out, this is a finding.
 
-    Additionally, if the permittedpeer is not specified in either of the
-    following formats, this is a finding:
-    <pre>streamdriver.permittedpeer="{{{ xccdf_value("rsyslog_remote_loghost_address") }}}"</pre>
-    <pre>tls.permittedpeer="{{{ xccdf_value("rsyslog_remote_loghost_address") }}}"</pre>
+    Additionally, if the expected peer is not specified as follows, this is a finding:
+    <pre>StreamDriverPermittedPeers="{{{ xccdf_value("rsyslog_remote_loghost_address") }}}"</pre>
 
 fixtext: |-
     Configure {{{ full_name }}} to authenticate the remote logging server for off-loading audit records via rsyslog by setting the authmode within the "omfwd" action rule.
 
-    Edit the configuration file containing the "omfwd" rule (e.g., /etc/rsyslog.d/99-forwarding.conf) and add the streamdriver.authmode="x509/name" parameter.
+    Edit the configuration file containing the "omfwd" rule (e.g., /etc/rsyslog.d/99-forwarding.conf) and add the StreamDriverAuthMode="x509/name" parameter.
 
     Example:
     action(
@@ -80,8 +88,8 @@ fixtext: |-
       target="{{{ xccdf_value("rsyslog_remote_loghost_address") }}}"
       protocol="tcp"
       port="6514"
-      streamdriver.authmode="x509/name"
-      streamdriver.permittedpeer="{{{ xccdf_value("rsyslog_remote_loghost_address") }}}"
+      StreamDriverAuthMode="x509/name"
+      StreamDriverPermittedPeers="{{{ xccdf_value("rsyslog_remote_loghost_address") }}}"
     )
 
 
