@@ -68,3 +68,38 @@ def test_certificate_settings_follow_precedence_without_losing_options(tmp_path)
     assert "pam_verbosity = 2" in late.read_text()
     assert not (directory / "*.conf").exists()
     assert execute(tasks, tmp_path, variables) == 0
+
+
+def test_certificate_settings_with_snippets_only(tmp_path):
+    directory = tmp_path / "etc/sssd/conf.d"
+    directory.mkdir(parents=True)
+    snippet = directory / "site.conf"
+    original = ("[sssd]\ndomains = example.test\n"
+                "certificate_verification = no_ocsp, ocsp_default_responder=http://ocsp.example.test/, soft_crl\n"
+                "[domain/example.test]\nid_provider = ldap\n")
+    snippet.write_text(original)
+    snippet.chmod(0o600)
+    tasks = render("linux_os/guide/services/sssd/sssd_certificate_verification/ansible/shared.yml", tmp_path)
+    variables = {"var_sssd_certificate_verification_digest_function": "sha512"}
+    assert execute(tasks, tmp_path, variables, check=True) > 0
+    assert snippet.read_text() == original
+    assert not (directory.parent / "sssd.conf").exists()
+    assert execute(tasks, tmp_path, variables) > 0
+    canonical = (directory / "certificate_verification.conf").read_text()
+    assert "no_ocsp" not in canonical
+    assert "ocsp_dgst=sha512" in canonical
+    assert "ocsp_default_responder=http://ocsp.example.test/" in canonical and "soft_crl" in canonical
+    assert "certificate_verification" not in snippet.read_text()
+    assert not (directory.parent / "sssd.conf").exists()
+    assert execute(tasks, tmp_path, variables) == 0
+
+
+def test_initial_sssd_configuration_check_mode(tmp_path):
+    tasks = render("linux_os/guide/services/sssd/sssd_certificate_verification/ansible/shared.yml", tmp_path)
+    variables = {"var_sssd_certificate_verification_digest_function": "sha512"}
+    assert execute(tasks, tmp_path, variables, check=True) > 0
+    assert not (tmp_path / "etc").exists()
+    assert execute(tasks, tmp_path, variables) > 0
+    assert (tmp_path / "etc/sssd/sssd.conf").exists()
+    assert "ocsp_dgst=sha512" in (tmp_path / "etc/sssd/conf.d/certificate_verification.conf").read_text()
+    assert execute(tasks, tmp_path, variables) == 0

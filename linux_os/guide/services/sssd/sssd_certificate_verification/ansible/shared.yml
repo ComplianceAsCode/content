@@ -19,10 +19,15 @@
       follow: false
   register: sssd_certificate_snippets
 
+- name: Check whether the main SSSD configuration exists
+  ansible.builtin.stat:
+      path: {{{ sssd_conf }}}
+  register: sssd_certificate_main_config
+
 - name: Read SSSD certificate verification settings in precedence order
   ansible.builtin.slurp:
       src: "{{ item }}"
-  loop: "{{ ['{{{ sssd_conf }}}'] + (sssd_certificate_snippets.files | map(attribute='path') | sort | list) }}"
+  loop: "{{ (['{{{ sssd_conf }}}'] if sssd_certificate_main_config.stat.exists else []) + (sssd_certificate_snippets.files | map(attribute='path') | sort | list) }}"
   register: sssd_certificate_configuration
 
 - name: Initialize effective SSSD certificate verification settings
@@ -45,7 +50,7 @@
       option: certificate_verification
       state: absent
       mode: '0600'
-  loop: "{{ ['{{{ sssd_conf }}}'] + (sssd_certificate_snippets.files | map(attribute='path') | sort | list) }}"
+  loop: "{{ (['{{{ sssd_conf }}}'] if sssd_certificate_main_config.stat.exists else []) + (sssd_certificate_snippets.files | map(attribute='path') | sort | list) }}"
   when: item != '{{{ sssd_conf_dir }}}/certificate_verification.conf'
 
 - name: Configure SSSD certificate verification without disabling revocation checks
