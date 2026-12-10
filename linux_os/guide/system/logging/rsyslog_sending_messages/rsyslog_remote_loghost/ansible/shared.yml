@@ -5,9 +5,6 @@
 # disruption = low
 {{{ ansible_instantiate_variables("rsyslog_remote_loghost_address") }}}
 
-{{% if product == "rhel10" %}}
-{{{ ansible_rsyslog_omfwd(rule_title, "offload") }}}
-{{% else %}}
 - name: "Set rsyslog remote loghost"
   ansible.builtin.lineinfile:
     dest: /etc/rsyslog.conf
@@ -15,4 +12,3 @@
     line: "*.* @@{{ rsyslog_remote_loghost_address }}"
     create: yes
     mode: 0644
-{{% endif %}}

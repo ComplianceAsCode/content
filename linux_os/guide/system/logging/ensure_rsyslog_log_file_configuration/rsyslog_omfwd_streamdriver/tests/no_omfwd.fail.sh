@@ -1,5 +1,7 @@
 #!/bin/bash
-# packages = rsyslog
-# platform = multi_platform_almalinux,multi_platform_debian,multi_platform_fedora,multi_platform_ol,multi_platform_rhel,multi_platform_sle
+# remediation = none
+# packages = rsyslog,rsyslog-openssl,openssl{{% if product == "rhel10" %}},python3{{% endif %}}
 
-{{{ setup_rsyslog_remote_tls() }}}
+# No modern forwarding action is available for this rule to remediate.
+. "$SHARED/rsyslog_omfwd.sh"
+setup_rsyslog_omfwd_fixture tls || exit 1

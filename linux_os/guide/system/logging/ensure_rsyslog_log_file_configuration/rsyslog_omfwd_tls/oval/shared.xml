@@ -22,7 +22,7 @@
     <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_omfwd" version="1">
         <ind:behaviors singleline="true" multiline="true" />
         <ind:filepath operation="pattern match">^/etc/rsyslog\.(conf|d/.+\.conf)$</ind:filepath>
-        <ind:pattern operation="pattern match">(?:(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*))(*SKIP)(*F)|(?&lt;![\w.$])(?i:action)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*\((?=(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:type)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*["']omfwd["'])((?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*)\)</ind:pattern>
+        <ind:pattern operation="pattern match">(?:(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*))(*SKIP)(*F)|(?&lt;![\w.$])(?i:action)\s*\((?=(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*?(?&lt;![\w.$])(?i:type)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*=(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*["']omfwd["'])((?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*)\)</ind:pattern>
         <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
     </ind:textfilecontent54_object>
 
@@ -69,7 +69,7 @@
     <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_malformed_actions" version="1">
         <ind:behaviors singleline="true" multiline="true" />
         <ind:filepath operation="pattern match">^/etc/rsyslog\.(conf|d/.+\.conf)$</ind:filepath>
-        <ind:pattern operation="pattern match">(?:(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*))(*SKIP)(*F)|(?&lt;![\w.$])(?i:action)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*\((?!(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*\))</ind:pattern>
+        <ind:pattern operation="pattern match">(?:(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*))(*SKIP)(*F)|(?&lt;![\w.$])(?i:action)\s*\((?!(?&gt;(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:/\*[\s\S]*?\*/|#[^\r\n]*)|[^"'#()/]|/(?!\*))*\))|(?&lt;![\w.$])(?i:action)\s*(?:/\*[\s\S]*?\*/|#[^\r\n]*)(?:(?:/\*[\s\S]*?\*/|#[^\r\n]*)|\s)*\(</ind:pattern>
         <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
     </ind:textfilecontent54_object>
     <ind:textfilecontent54_test id="test_{{{ rule_id }}}_no_legacy_forwarding"
