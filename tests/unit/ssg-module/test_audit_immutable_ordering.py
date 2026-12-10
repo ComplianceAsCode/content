@@ -237,18 +237,32 @@ def test_handwritten_audit_writers_preserve_immutability(tmp_path, remediations,
     assert run_remediations(tmp_path, tasks, variables=variables) == 0
 
 
-def test_failure_mode_writer_preserves_immutability(tmp_path, remediations):
-    audit = prepare_audit_tree(tmp_path, "augenrules", "")
+@pytest.mark.parametrize("initial", ["", "-e 2\n", "-e2\n", " \t-e\t2 \t\n"],
+                         ids=["missing", "spaced", "compact", "tabs"])
+def test_failure_mode_writer_preserves_immutability(tmp_path, remediations, initial):
+    audit = prepare_audit_tree(tmp_path, "augenrules", initial)
     immutable, _ = remediations
     source = AUDIT_RULES / "audit_rules_system_shutdown/ansible/shared.yml"
     rendered = render_audit_source(source.relative_to(ROOT))
     # The build replaces the xccdf-var placeholder with the selected value.
     writer = [task for task in rendered if isinstance(task, dict)]
-    assert run_remediations(tmp_path, immutable + writer,
-                            variables={"var_audit_failure_mode": "2"}) > 0
-    for path in (audit / "audit.rules", audit / "rules.d/immutable.rules"):
-        assert directives(path) == ["-f 2", "-e 2"]
-    assert run_remediations(tmp_path, immutable) == 0
+    # Existing markers must be handled by the writer without normalization first.
+    tasks = (list(immutable) if not initial else []) + writer
+    variables = {"var_audit_failure_mode": "2"}
+    paths = (audit / "audit.rules", audit / "rules.d/immutable.rules")
+    original = [path.read_bytes() for path in paths]
+    assert run_remediations(tmp_path, tasks, check=True, variables=variables) > 0
+    assert [path.read_bytes() for path in paths] == original
+
+    assert run_remediations(tmp_path, tasks, variables=variables) > 0
+    for path in paths:
+        assert directives(path) == ["-f 2", initial.strip() or "-e 2"]
+    corrected = [path.read_bytes() for path in paths]
+    # The separate remove/add behavior can report changes, but must retain order.
+    run_remediations(tmp_path, writer, variables=variables)
+    assert [path.read_bytes() for path in paths] == corrected
+    if not initial or initial == "-e 2\n":
+        assert run_remediations(tmp_path, immutable) == 0
 
 
 @pytest.mark.parametrize("initial", ["-e 2\n", "-e2\n", " \t-e\t2 \t\n"],
