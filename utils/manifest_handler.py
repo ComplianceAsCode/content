@@ -16,6 +16,7 @@ or the CMake definitions that restrict each product to its listed profiles.
 """
 
 import argparse
+import difflib
 import json
 import sys
 from pathlib import Path
@@ -29,6 +30,19 @@ SCHEMA_PATH = REPO_ROOT / "shared" / "schemas" / "build_manifest.json"
 def _available_profiles(repo_root, product):
     profiles_dir = repo_root / "products" / product / "profiles"
     return {p.stem for p in profiles_dir.glob("*.profile")}
+
+
+def _available_products(repo_root):
+    return {p.parent.name for p in (repo_root / "products").glob("*/product.yml")}
+
+
+def _not_found(kind, name, available, where=""):
+    """Return an error for an unknown name, suggesting the closest known ones."""
+    message = "%s '%s' not found%s." % (kind, name, where)
+    close = difflib.get_close_matches(name, available, n=3)
+    if close:
+        return "%s Did you mean: %s?" % (message, ", ".join(close))
+    return "%s Available: %s" % (message, ", ".join(sorted(available)))
 
 
 def _schema_error_path(error):
@@ -85,7 +99,8 @@ def load_manifest(path, repo_root=REPO_ROOT):
             continue
         seen.add(name)
         if not (repo_root / "products" / name / "product.yml").is_file():
-            errors.append("Product '%s' not found in products/" % name)
+            errors.append(_not_found(
+                "Product", name, _available_products(repo_root), " in products/"))
             continue
 
         profiles = entry.get("profiles")
@@ -93,9 +108,8 @@ def load_manifest(path, repo_root=REPO_ROOT):
         available = _available_profiles(repo_root, name)
         for profile in profiles:
             if profile not in available:
-                errors.append(
-                    "Profile '%s' not found in product '%s'. Available profiles: %s"
-                    % (profile, name, ", ".join(sorted(available))))
+                errors.append(_not_found(
+                    "Profile", profile, available, " in product '%s'" % name))
         selection[name] = profiles
     if errors:
         raise ValueError(

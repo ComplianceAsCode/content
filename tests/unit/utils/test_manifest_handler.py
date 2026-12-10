@@ -106,6 +106,22 @@ products:
     assert "Profile 'cis'" not in message
 
 
+def test_load_manifest_suggests_close_names(tmp_path, repo):
+    with pytest.raises(ValueError) as error:
+        load(tmp_path, repo, """
+products:
+  - name: ocp5
+    profiles: [cis]
+  - name: ocp4
+    profiles: [cs, zzzzzz]
+""")
+    message = str(error.value)
+    assert "Product 'ocp5' not found in products/. Did you mean: ocp4?" in message
+    assert "Profile 'cs' not found in product 'ocp4'. Did you mean: cis?" in message
+    # Nothing is close to the last one, so the available profiles are listed instead.
+    assert "Profile 'zzzzzz' not found in product 'ocp4'. Available: cis, stig" in message
+
+
 def test_load_manifest_requires_jsonschema(tmp_path, repo, monkeypatch):
     monkeypatch.setitem(sys.modules, "jsonschema", None)
     with pytest.raises(ValueError, match="'jsonschema' is needed"):
