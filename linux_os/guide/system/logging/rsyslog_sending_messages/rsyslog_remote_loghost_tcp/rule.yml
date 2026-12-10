@@ -1,0 +1,54 @@
+documentation_complete: true
+
+title: 'Ensure Logs Sent To Remote Host Using TCP'
+
+description: |-
+    Configure a modern <tt>omfwd</tt> action with <tt>protocol="tcp"</tt>
+    and a destination matching <tt>{{{ xccdf_value("rsyslog_remote_loghost_address") }}}</tt>.
+    Configure the site's TLS trust and the related encryption, driver and peer
+    authentication controls before activating forwarding. The automated remediation
+    preserves existing destinations and requires explicit migration of active
+    legacy <tt>@</tt> or <tt>@@</tt> forwarding before it can proceed.
+    <br /><br />
+    The Bash remediation requires Python 3 on the target system. If Python 3
+    is unavailable, it fails before changing configuration.
+    <br /><br />
+    Automated assessment and remediation cover regular <tt>/etc/rsyslog.conf</tt>
+    and direct <tt>/etc/rsyslog.d/*.conf</tt> files. They do not resolve arbitrary
+    external or nested include trees. Inventory and review those site layouts
+    separately before relying on the automated result; native syntax validation
+    alone does not establish secure forwarding in those included files.
+
+rationale: |-
+    A log server (loghost) receives syslog messages from one or more
+    systems. This data can be used as an additional log source in the event a
+    system is compromised and its local logs are suspect. Forwarding log messages
+    to a remote loghost also provides system administrators with a centralized
+    place to view the status of multiple hosts within the enterprise.
+
+severity: medium
+
+identifiers:
+    cce@rhel10: CCE-87408-1
+
+references:
+    nist: CM-6(a),AU-4(1),AU-9(2)
+    srg: SRG-OS-000479-GPOS-00224,SRG-OS-000480-GPOS-00227,SRG-OS-000342-GPOS-00133
+
+ocil_clause: 'no evidence that the audit logs are being off-loaded to another system or media'
+
+ocil: |-
+    Inspect <tt>/etc/rsyslog.conf</tt> and active <tt>/etc/rsyslog.d/*.conf</tt>
+    files for a modern TCP <tt>omfwd</tt> action whose target matches
+    <tt>{{{ xccdf_value("rsyslog_remote_loghost_address") }}}</tt>.
+    Verify that no active legacy forwarding remains and that the related TLS,
+    driver and certificate-peer authentication controls are satisfied.
+
+fixtext: |-
+    Configure a modern TCP omfwd action targeting the approved remote logging
+    server. Preserve the site's destination, port and certificate trust settings,
+    and apply the related TLS, stream-driver and peer authentication controls.
+    Migrate legacy @ or @@ forwarding explicitly before applying this remediation;
+    it does not create a destination or replace site trust.
+
+srg_requirement: 'The {{{ full_name }}} audit records must be off-loaded onto a different system or storage media from the system being audited.'

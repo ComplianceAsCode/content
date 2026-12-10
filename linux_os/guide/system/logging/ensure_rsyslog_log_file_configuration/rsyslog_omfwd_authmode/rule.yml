@@ -32,6 +32,11 @@ description: |-
       StreamDriverPermittedPeers="{{{ xccdf_value("rsyslog_remote_loghost_address") }}}"
     )</pre>
     <br /><br />
+{{%- if product == "rhel10" %}}
+    The Bash remediation requires Python 3 on the target system. If Python 3
+    is unavailable, it fails before changing configuration.
+    <br /><br />
+{{% endif %}}
     Automated assessment and remediation cover regular <tt>/etc/rsyslog.conf</tt>
     and direct <tt>/etc/rsyslog.d/*.conf</tt> files. They do not resolve arbitrary
     external or nested include trees. Inventory and review those site layouts
