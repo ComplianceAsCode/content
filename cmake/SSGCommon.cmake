@@ -143,12 +143,42 @@ macro(ssg_build_compiled_artifacts PRODUCT)
     )
 endmacro()
 
+# Sets RESULT to TRUE if PROFILE is built for PRODUCT, that is when build_product
+# --config does not restrict the profiles of PRODUCT or when it lists PROFILE.
+function(ssg_profile_is_enabled PRODUCT PROFILE RESULT)
+    string(TOUPPER ${PRODUCT} PRODUCT_UPPER)
+    string(REPLACE "-" "_" PRODUCT_CMAKE ${PRODUCT_UPPER})
+    set(ENABLED_PROFILES "${SSG_PRODUCT_${PRODUCT_CMAKE}_ENABLED_PROFILES}")
+    set(${RESULT} TRUE PARENT_SCOPE)
+    if(NOT "${ENABLED_PROFILES}" STREQUAL "")
+        string(REPLACE "," ";" ENABLED_PROFILES_LIST "${ENABLED_PROFILES}")
+        list(FIND ENABLED_PROFILES_LIST "${PROFILE}" PROFILE_INDEX)
+        if(PROFILE_INDEX EQUAL -1)
+            set(${RESULT} FALSE PARENT_SCOPE)
+        endif()
+    endif()
+endfunction()
+
+# Sets ENABLED_PROFILES_CMD to the --enabled-profiles option for the build scripts.
+# SSG_PRODUCT_<PRODUCT>_ENABLED_PROFILES holds comma separated profile IDs and is
+# set by build_product --config; when it is empty all profiles are built.
+macro(ssg_enabled_profiles_option PRODUCT)
+    string(TOUPPER ${PRODUCT} PRODUCT_UPPER)
+    string(REPLACE "-" "_" PRODUCT_CMAKE ${PRODUCT_UPPER})
+    set(ENABLED_PROFILES_CMD "")
+    if(NOT "${SSG_PRODUCT_${PRODUCT_CMAKE}_ENABLED_PROFILES}" STREQUAL "")
+        set(ENABLED_PROFILES_CMD "--enabled-profiles=${SSG_PRODUCT_${PRODUCT_CMAKE}_ENABLED_PROFILES}")
+    endif()
+endmacro()
+
 macro(ssg_build_xccdf_oval_ocil PRODUCT)
+    ssg_enabled_profiles_option(${PRODUCT})
+
     add_custom_command(
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ssg-${PRODUCT}-xccdf.xml"
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ssg-${PRODUCT}-oval.xml"
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ssg-${PRODUCT}-ocil.xml"
-        COMMAND env "PYTHONPATH=$ENV{PYTHONPATH}" "${Python_EXECUTABLE}" "${SSG_BUILD_SCRIPTS}/build_xccdf.py" --build-ovals-dir "${CMAKE_CURRENT_BINARY_DIR}/checks/oval" --resolved-base "${CMAKE_CURRENT_BINARY_DIR}" --build-config-yaml "${CMAKE_BINARY_DIR}/build_config.yml" --product-yaml "${CMAKE_CURRENT_BINARY_DIR}/product.yml" --xccdf "${CMAKE_CURRENT_BINARY_DIR}/ssg-${PRODUCT}-xccdf.xml" --oval "${CMAKE_CURRENT_BINARY_DIR}/ssg-${PRODUCT}-oval.xml" --ocil "${CMAKE_CURRENT_BINARY_DIR}/ssg-${PRODUCT}-ocil.xml" --thin-ds-components-dir "${SSG_THIN_DS_COMPONENTS_DIR}"
+        COMMAND env "PYTHONPATH=$ENV{PYTHONPATH}" "${Python_EXECUTABLE}" "${SSG_BUILD_SCRIPTS}/build_xccdf.py" --build-ovals-dir "${CMAKE_CURRENT_BINARY_DIR}/checks/oval" --resolved-base "${CMAKE_CURRENT_BINARY_DIR}" --build-config-yaml "${CMAKE_BINARY_DIR}/build_config.yml" --product-yaml "${CMAKE_CURRENT_BINARY_DIR}/product.yml" --xccdf "${CMAKE_CURRENT_BINARY_DIR}/ssg-${PRODUCT}-xccdf.xml" --oval "${CMAKE_CURRENT_BINARY_DIR}/ssg-${PRODUCT}-oval.xml" --ocil "${CMAKE_CURRENT_BINARY_DIR}/ssg-${PRODUCT}-ocil.xml" --thin-ds-components-dir "${SSG_THIN_DS_COMPONENTS_DIR}" ${ENABLED_PROFILES_CMD}
         COMMAND sync
         DEPENDS ${PRODUCT}-compile-all "${CMAKE_CURRENT_BINARY_DIR}/ssg_build_compile_all-${PRODUCT}"
         DEPENDS generate-internal-${PRODUCT}-all-fixes "${CMAKE_CURRENT_BINARY_DIR}/collect-remediations-${PRODUCT}"
@@ -603,9 +633,11 @@ endmacro()
 
 # Build CEL content YAML for products that support CEL scanning
 macro(ssg_build_cel_content PRODUCT)
+    ssg_enabled_profiles_option(${PRODUCT})
+
     add_custom_command(
         OUTPUT "${CMAKE_BINARY_DIR}/${PRODUCT}-cel-content.yaml"
-        COMMAND env "PYTHONPATH=$ENV{PYTHONPATH}" "${Python_EXECUTABLE}" "${SSG_BUILD_SCRIPTS}/build_cel_content.py" --resolved-rules-dir "${CMAKE_CURRENT_BINARY_DIR}/rules" --profiles-dir "${CMAKE_CURRENT_BINARY_DIR}/profiles" --product-yaml "${CMAKE_CURRENT_BINARY_DIR}/product.yml" --output "${CMAKE_BINARY_DIR}/${PRODUCT}-cel-content.yaml"
+        COMMAND env "PYTHONPATH=$ENV{PYTHONPATH}" "${Python_EXECUTABLE}" "${SSG_BUILD_SCRIPTS}/build_cel_content.py" --resolved-rules-dir "${CMAKE_CURRENT_BINARY_DIR}/rules" --profiles-dir "${CMAKE_CURRENT_BINARY_DIR}/profiles" --product-yaml "${CMAKE_CURRENT_BINARY_DIR}/product.yml" --output "${CMAKE_BINARY_DIR}/${PRODUCT}-cel-content.yaml" ${ENABLED_PROFILES_CMD}
         DEPENDS ${PRODUCT}-compile-all "${CMAKE_CURRENT_BINARY_DIR}/ssg_build_compile_all-${PRODUCT}"
         COMMENT "[${PRODUCT}-content] generating CEL content YAML"
     )
@@ -963,7 +995,9 @@ macro(ssg_build_product PRODUCT)
     ssg_render_policies_for_product(${PRODUCT})
     add_dependencies(render-policies ${PRODUCT}-render-policies)
 
-    if(SSG_BUILD_DISA_DELTA_FILES AND "${PRODUCT}" MATCHES "rhel8|ol8")
+    # The delta tailoring is generated from the stig profile, which --config may leave out.
+    ssg_profile_is_enabled(${PRODUCT} "stig" STIG_PROFILE_ENABLED)
+    if(SSG_BUILD_DISA_DELTA_FILES AND "${PRODUCT}" MATCHES "rhel8|ol8" AND STIG_PROFILE_ENABLED)
         ssg_build_disa_delta(${PRODUCT} "stig")
         add_dependencies(${PRODUCT} generate-ssg-delta-${PRODUCT}-stig)
     endif()

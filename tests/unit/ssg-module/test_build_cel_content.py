@@ -3,6 +3,7 @@ import sys
 import tempfile
 import pytest
 import json
+from types import SimpleNamespace
 
 import ssg.build_yaml
 
@@ -808,3 +809,25 @@ def test_validation_integration_full_flow():
         assert content['rules'][0]['expression'] == 'resource.spec.enabled == true'
         assert content['profiles'][0]['name'] == 'valid-profile'
         assert 'valid-cel-rule' in content['profiles'][0]['rules']
+
+
+def test_keep_enabled_profiles():
+    profiles = [
+        SimpleNamespace(id_='cis-vm', selected=['rule_a', 'rule_b']),
+        SimpleNamespace(id_='stig-vm', selected=['rule_b', 'rule_c']),
+    ]
+    cel_rules = {'rule_a': 'A', 'rule_b': 'B', 'rule_c': 'C', 'rule_d': 'D'}
+
+    rules, kept = build_cel_content.keep_enabled_profiles(cel_rules, profiles, ['cis-vm'])
+
+    assert [p.id_ for p in kept] == ['cis-vm']
+    assert rules == {'rule_a': 'A', 'rule_b': 'B'}
+
+
+def test_keep_enabled_profiles_without_cel_profile():
+    profiles = [SimpleNamespace(id_='cis-vm', selected=['rule_a'])]
+
+    rules, kept = build_cel_content.keep_enabled_profiles({'rule_a': 'A'}, profiles, ['cis'])
+
+    assert kept == []
+    assert rules == {}

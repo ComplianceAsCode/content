@@ -64,6 +64,13 @@ def parse_args():
         "e.g.: ~/scap-security-guide/build/rhel9/thin_ds_component/"
         "Fake profiles are used to create thin DS. Components are generated for each profile.",
     )
+    parser.add_argument(
+        "--enabled-profiles",
+        default="",
+        help="Comma-separated list of the only profile IDs to build. Rules that are not "
+        "selected by any of them are dropped. All profiles are built if empty. "
+        "e.g.: cis,stig",
+    )
     return parser.parse_args()
 
 
@@ -162,7 +169,8 @@ def main():
     loader = ssg.build_yaml.LinearLoader(
         env_yaml, args.resolved_base)
     loader.load_compiled_content()
-    loader.load_benchmark(benchmark_root)
+    enabled_profiles = args.enabled_profiles.split(",") if args.enabled_profiles else None
+    loader.load_benchmark(benchmark_root, enabled_profiles)
     loader.add_fixes_to_rules()
 
     _, xccdftree = get_linked_xccdf(loader, loader.get_benchmark_xml(), args)

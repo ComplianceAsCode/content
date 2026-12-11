@@ -1,0 +1,67 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ComplianceAsCode Content Manifest",
+  "description": "Manifest file for specifying which products and profiles to build in ComplianceAsCode",
+  "type": "object",
+  "required": ["products"],
+  "properties": {
+    "products": {
+      "type": "array",
+      "description": "List of products to build",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Product name (e.g., ocp4, rhel9, ubuntu2404)",
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "profiles": {
+            "oneOf": [
+              {
+                "type": "array",
+                "description": "List of profile names to include",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_-]+$"
+                },
+                "minItems": 1
+              },
+              {
+                "type": "string",
+                "const": "all",
+                "description": "Build all profiles for this product"
+              }
+            ],
+            "description": "Profiles to build (omitted = all profiles)"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "products": [
+        {
+          "name": "ocp4",
+          "profiles": ["cis", "stig"]
+        },
+        {
+          "name": "rhcos4"
+        }
+      ]
+    },
+    {
+      "products": [
+        {
+          "name": "rhel9",
+          "profiles": "all"
+        }
+      ]
+    }
+  ]
+}
