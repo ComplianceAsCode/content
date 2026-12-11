@@ -3,7 +3,7 @@ This macro changes the configuration of the audit service so that it looks like 
 #}}
 
 {{%- macro setup_auditctl_environment () -%}}
-  {{% if product in ["fedora", "ol10", "rhel10"] %}}
+  {{% if product in ["fedora", "ol10", "rhel10", "ubuntu2604"] %}}
   sed -i "s%^ExecStart=.*%ExecStart=/sbin/auditctl%" /usr/lib/systemd/system/audit-rules.service
   {{% else %}}
   {{% if product == "sle15" %}}
@@ -20,7 +20,7 @@ This macro changes the configuration of the audit service so that it looks like 
 #}}
 
 {{%- macro setup_augenrules_environment () -%}}
-  {{% if product in ["fedora", "ol10", "rhel10"] %}}
+  {{% if product in ["fedora", "ol10", "rhel10", "ubuntu2604"] %}}
   sed -i "s%^ExecStart=.*%ExecStart=/sbin/augenrules%" /usr/lib/systemd/system/audit-rules.service
   {{% else %}}
   {{% if product == "sle15" %}}
