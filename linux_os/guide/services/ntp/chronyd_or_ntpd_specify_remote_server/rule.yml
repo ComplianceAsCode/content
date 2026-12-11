@@ -115,3 +115,8 @@ ocil: |-
     </ul>
     In the file, there should be a section similar to the following:
     <pre>server <i>ntpserver</i></pre>
+    {{% if product == "rhcos4" %}}
+    For <tt>chronyd</tt>, also check for <tt>server</tt> or <tt>pool</tt> directives
+    in configuration files matched by an <tt>include</tt> directive in
+    <tt>{{{ chrony_conf_path }}}</tt>, such as <tt>include /etc/chrony.d/*.conf</tt>.
+    {{% endif %}}
