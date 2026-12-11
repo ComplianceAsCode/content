@@ -65,7 +65,9 @@ ocil_clause: 'The proper audit profile is not set'
 ocil: |-
     Run the following command to retrieve the current audit profile:
     <pre>$ oc get apiservers cluster -ojsonpath='{.spec.audit.profile}'</pre>
-    Make sure the profile returned matches the one that should be used.
+    Make sure the profile returned matches the required profile.
+    <tt>AllRequestBodies</tt> also satisfies a <tt>WriteRequestBodies</tt>
+    requirement because it logs both read and write request bodies.
 
 
 severity: medium
@@ -73,11 +75,3 @@ severity: medium
 warnings:
 - general: |-
     {{{ openshift_cluster_setting("/apis/config.openshift.io/v1/apiservers/cluster") | indent(4) }}}
-
-template:
-  name: yamlfile_value
-  vars:
-    ocp_data: "true"
-    filepath: /apis/config.openshift.io/v1/apiservers/cluster
-    yamlpath: "spec.audit.profile"
-    xccdf_variable: var_openshift_audit_profile
