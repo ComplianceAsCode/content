@@ -30,9 +30,9 @@ for f in /etc/sysctl.d/*.conf /run/sysctl.d/*.conf /usr/local/lib/sysctl.d/*.con
   if [[ "$(readlink -f "$f")" == "$(readlink -f "${SYSCONFIG_FILE}")" ]]; then
     # entries starting with {{{ SYSCTLVAR }}} in the file this remediation writes to
     # are replaced in place below, commenting them out would make the remediation non-idempotent
-    matching_list=$(grep -P '^(?!#)(?!{{{ SYSCTLVAR }}}\b).*[\s]*{{{ SYSCTLVAR }}}.*$' $f | uniq )
+    matching_list=$(grep -P '^(?!#)(?!{{{ SYSCTLVAR }}}\b).*[\s]*{{{ SYSCTLVAR }}}\b.*$' $f | uniq )
   else
-    matching_list=$(grep -P '^(?!#).*[\s]*{{{ SYSCTLVAR }}}.*$' $f | uniq )
+    matching_list=$(grep -P '^(?!#).*[\s]*{{{ SYSCTLVAR }}}\b.*$' $f | uniq )
   fi
   if ! test -z "$matching_list"; then
     while IFS= read -r entry; do
