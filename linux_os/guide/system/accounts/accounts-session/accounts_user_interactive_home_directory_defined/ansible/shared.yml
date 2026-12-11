@@ -13,6 +13,21 @@
   ansible.builtin.set_fact:
     local_users: '{{ ansible_facts.getent_passwd|dict2items }}'
 
+- name: Preserve existing home assignments that require manual migration
+  ansible.builtin.assert:
+    that:
+      - item.value[4] | length == 0 or item.value[4] | regex_search('^/[^/\\n]*/[^/\\n]{1,}.*$') is not none
+    fail_msg: >-
+      An existing home directory assignment does not meet this rule's requirements.
+      Choose a valid home directory and migrate its contents before retrying.
+      Existing assignments have been preserved; no users were changed.
+  loop: '{{ local_users }}'
+  when:
+    - item.value[1]|int >= {{{ uid_min }}}
+    - item.value[1]|int != {{{ nobody_uid }}}
+    - item.value[1]|int < {{{ dynamic_uid_min }}} or item.value[1]|int > {{{ dynamic_uid_max }}}
+    - item.value[5] is not match('^(?:/usr)?(?:/sbin/nologin|/bin/false)$')
+
 - name: Ensure interactive users have an exclusive home directory defined
   ansible.builtin.user:
     name: '{{ item.key }}'
@@ -23,4 +38,4 @@
     - item.value[2]|int >= {{{ uid_min }}}
     - item.value[2]|int != {{{ nobody_uid }}}
     - item.value[2]|int < {{{ dynamic_uid_min }}} or item.value[2]|int > {{{ dynamic_uid_max }}}
-    - not item.value[4] | regex_search('^\/\w*\/\w{1,}')
+    - item.value[4] | length == 0

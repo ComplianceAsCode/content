@@ -12,6 +12,12 @@ description: |-
     Therefore, this rule will report a finding for home directories like <tt>/users</tt>,
     <tt>/tmp</tt> or <tt>/</tt>.
 
+    Ansible remediation assigns a default home only when the existing assignment
+    is empty. A nonempty assignment that fails this rule is preserved and reported
+    as an error before changing any users. Resolve that assignment and migrate its
+    contents explicitly before retrying; rewriting it without migration can detach
+    the account from existing files.
+
 rationale: |-
     If local interactive users are not assigned a valid home directory, there is no
     place for the storage and control of files they should own.
