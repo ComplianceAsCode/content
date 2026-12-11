@@ -1841,6 +1841,283 @@ done
 
 
 {{#
+    Python helpers shared by the write, chmod, and chown descriptor operations.
+#}}
+{{%- macro bash_file_descriptor_python_helpers() -%}}
+import errno
+import os
+import stat
+import sys
+
+_OPEN_FAILED = object()
+
+
+def _descriptor_open_flags(_access_flags, _target_type):
+    if _target_type not in ("file", "directory"):
+        sys.stderr.write("Unsupported descriptor target type\n")
+        sys.exit(1)
+
+    _flags = _access_flags | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    _flags |= getattr(os, "O_NOCTTY", 0) | getattr(os, "O_NONBLOCK", 0)
+    if _target_type == "directory":
+        _flags |= getattr(os, "O_DIRECTORY", 0)
+    return _flags
+
+
+def _open_descriptor(_path, _flags, _symlink_policy, _creation_mode=0o600):
+    try:
+        return os.open(_path, _flags, _creation_mode)
+    except OSError as _error:
+        if _error.errno == errno.ELOOP:
+            if _symlink_policy == "skip":
+                return None
+            sys.stderr.write("Refusing to follow a symbolic link: %s\n" % _path)
+        else:
+            sys.stderr.write("Unable to safely open target %s: %s\n" % (
+                _path, _error))
+        return _OPEN_FAILED
+
+
+def _validate_descriptor_target(_fd, _target_type):
+    _info = os.fstat(_fd)
+    if _target_type == "file" and not stat.S_ISREG(_info.st_mode):
+        raise RuntimeError("descriptor target is not a regular file")
+    if _target_type == "directory" and not stat.S_ISDIR(_info.st_mode):
+        raise RuntimeError("descriptor target is not a directory")
+    return _info
+
+{{%- endmacro -%}}
+
+
+{{#
+    Write literal contents through one descriptor, optionally setting the final
+    mode. The descriptor is validated before it is truncated.
+
+    With a nonempty regex, replace matching lines with contents once, at the
+    first match, or append contents if no line matches. Preserve unmatched
+    lines byte-for-byte. For idempotence, the regex should match the
+    replacement as well as the entries being replaced. An omitted or empty
+    regex replaces the whole file. Reading and writing use the same descriptor;
+    this is an in-place rewrite, not an atomic replacement.
+
+:param path: Quoted shell expression for a regular file
+:type path: str
+:param mode: Final octal mode, or None to preserve mode/use umask for new files
+:type mode: str or None
+:param contents: Literal file contents or replacement entry
+:type contents: str
+:param regex: Optional Python bytes regex searched in each line
+:type regex: str or None
+#}}
+{{%- macro bash_file_descriptor_write_operation(path, mode, contents, regex=None) -%}}
+{{% set regex_arg = regex if regex is not none else '' %}}
+printf '%s\n' {{{ contents | quote }}} | "$__REMEDIATE_PYTHON" -c '
+{{{ bash_file_descriptor_python_helpers() }}}
+import re
+
+_mode_arg = sys.argv[1]
+_mode = None if _mode_arg == "None" else int(_mode_arg, 8)
+_path = sys.argv[2]
+_contents = getattr(sys.stdin, "buffer", sys.stdin).read()
+_pattern = sys.argv[3]
+
+_regex = None
+if _pattern:
+    _pattern = os.fsencode(_pattern)
+    _regex = re.compile(_pattern)
+
+_access_flags = os.O_WRONLY if _regex is None else os.O_RDWR
+_flags = _descriptor_open_flags(_access_flags | os.O_CREAT, "file")
+_creation_mode = 0o600 if _mode is not None else 0o666
+_fd = _open_descriptor(_path, _flags, "fail", _creation_mode)
+if _fd is _OPEN_FAILED:
+    sys.exit(1)
+
+try:
+    _validate_descriptor_target(_fd, "file")
+
+    _file_mode = "r+b" if _regex is not None else "wb"
+    _file = os.fdopen(_fd, _file_mode)
+    _fd = None
+    with _file:
+        if _regex is not None:
+            _original = _file.read()
+            _updated = []
+            _matched = False
+            for _line in _original.splitlines(True):
+                _line_match = _regex.search(_line)
+                if _line_match and not _matched:
+                    _updated.append(_contents)
+                    _matched = True
+                elif not _line_match:
+                    _updated.append(_line)
+            if not _matched:
+                if _original and not _original.endswith(b"\n"):
+                    _updated.append(b"\n")
+                _updated.append(_contents)
+            _contents = b"".join(_updated)
+            _file.seek(0)
+
+        _file.write(_contents)
+        _file.flush()
+        _file.truncate()
+        if _mode is not None:
+            os.fchmod(_file.fileno(), _mode)
+except Exception as _error:
+    sys.stderr.write("Unable to safely update descriptor target %s: %s\n" % (
+        _path, _error))
+    sys.exit(1)
+finally:
+    if _fd is not None:
+        os.close(_fd)
+' "{{{ mode }}}" {{{ path }}} {{{ regex_arg | quote }}}
+{{%- endmacro -%}}
+
+
+{{#
+    Apply a mode through a no-follow descriptor. Modes are octal or the
+    subtractive symbolic modes generated for allow_stricter_permissions.
+
+:param path: Quoted path expression or find -exec placeholder
+:type path: str
+:param mode: Octal or generated subtractive symbolic mode
+:type mode: str
+:param preserve_stricter: Whether to retain stricter current permissions
+:type preserve_stricter: bool
+:param target_type: Either file or directory
+:type target_type: str
+:param symlink_policy: Either fail or skip
+:type symlink_policy: str
+#}}
+{{%- macro bash_file_descriptor_chmod_operation(
+        path, mode, preserve_stricter, target_type, symlink_policy) -%}}
+"$__REMEDIATE_PYTHON" -c '
+{{{ bash_file_descriptor_python_helpers() }}}
+
+_mode_spec = sys.argv[1]
+_preserve_stricter = sys.argv[2] == "true"
+_target_type = sys.argv[3]
+_symlink_policy = sys.argv[4]
+_paths = sys.argv[5:]
+
+if _preserve_stricter:
+    _mode_bits = {
+        "u": {"r": 0o400, "w": 0o200, "x": 0o100, "s": 0o4000},
+        "g": {"r": 0o040, "w": 0o020, "x": 0o010, "s": 0o2000},
+        "o": {"r": 0o004, "w": 0o002, "x": 0o001, "t": 0o1000},
+    }
+    _remove_mask = 0
+    for _clause in _mode_spec.split(","):
+        if not _clause:
+            continue
+        _who = _clause[0]
+        for _permission in _clause[2:]:
+            _remove_mask |= _mode_bits[_who][_permission]
+else:
+    _exact_mode = int(_mode_spec, 8)
+
+_flags = _descriptor_open_flags(os.O_RDONLY, _target_type)
+
+def _chmod_target(_path):
+    _fd = _open_descriptor(_path, _flags, _symlink_policy)
+    if _fd is _OPEN_FAILED:
+        return False
+    if _fd is None:
+        return True
+
+    try:
+        _info = _validate_descriptor_target(_fd, _target_type)
+
+        if _preserve_stricter:
+            _new_mode = stat.S_IMODE(_info.st_mode) & ~_remove_mask
+        else:
+            _new_mode = _exact_mode
+        os.fchmod(_fd, _new_mode)
+    except Exception as _error:
+        sys.stderr.write("Unable to safely update descriptor target %s: %s\n" % (
+            _path, _error))
+        return False
+    finally:
+        os.close(_fd)
+    return True
+
+_success = True
+for _path in _paths:
+    if not _chmod_target(_path):
+        _success = False
+if not _success:
+    sys.exit(1)
+' "{{{ mode }}}" \
+    "{{{ 'true' if preserve_stricter else 'false' }}}" \
+    "{{{ target_type }}}" \
+    "{{{ symlink_policy }}}" {{{ path }}}
+{{%- endmacro -%}}
+
+
+{{#
+    Change ownership through a validated no-follow descriptor.
+    Pass -1 for either UID or GID to leave that attribute unchanged.
+
+:param path: Quoted shell path expression or find -exec placeholder
+:type path: str
+:param uid: Shell expression yielding a decimal UID, or -1
+:type uid: str
+:param gid: Shell expression yielding a decimal GID, or -1
+:type gid: str
+:param target_type: Either file or directory
+:type target_type: str
+:param symlink_policy: Either fail or skip
+:type symlink_policy: str
+#}}
+{{%- macro bash_file_descriptor_chown_operation(
+        path, uid, gid, target_type, symlink_policy) -%}}
+"$__REMEDIATE_PYTHON" -c '
+{{{ bash_file_descriptor_python_helpers() }}}
+
+_uid = int(sys.argv[1], 10)
+_gid = int(sys.argv[2], 10)
+
+_target_type = sys.argv[3]
+_symlink_policy = sys.argv[4]
+_paths = sys.argv[5:]
+
+_flags = _descriptor_open_flags(os.O_RDONLY, _target_type)
+
+def _chown_target(_path):
+    _fd = _open_descriptor(_path, _flags, _symlink_policy)
+    if _fd is _OPEN_FAILED:
+        return False
+    if _fd is None:
+        return True
+
+    try:
+        _info = _validate_descriptor_target(_fd, _target_type)
+        _owner_changed = _uid != -1 and _info.st_uid != _uid
+        _group_changed = _gid != -1 and _info.st_gid != _gid
+        if _owner_changed or _group_changed:
+            os.fchown(_fd, _uid, _gid)
+    except Exception as _error:
+        sys.stderr.write("Unable to safely update descriptor target %s: %s\n" % (
+            _path, _error))
+        return False
+    finally:
+        os.close(_fd)
+    return True
+
+_success = True
+for _path in _paths:
+    if not _chown_target(_path):
+        _success = False
+if not _success:
+    sys.exit(1)
+' {{{ uid }}} \
+    {{{ gid }}} \
+    "{{{ target_type }}}" \
+    "{{{ symlink_policy }}}" {{{ path }}}
+{{%- endmacro -%}}
+
+
+{{#
     To see how args corresponds to an :code:`/etc/fstab` entry, see
     `bash_ensure_mount_option_for_vfstype <#template-bash_ensure_mount_option_in_fstab>`_
     documentation
