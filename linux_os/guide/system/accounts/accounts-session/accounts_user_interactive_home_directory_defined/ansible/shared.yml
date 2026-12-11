@@ -8,6 +8,7 @@
   ansible.builtin.getent:
     database: passwd
     split: ':'
+    service: files
 
 - name: Create local_users variable from the getent output
   ansible.builtin.set_fact:
@@ -20,7 +21,8 @@
     create_home: no
   loop: '{{ local_users }}'
   when:
-    - item.value[2]|int >= {{{ uid_min }}}
-    - item.value[2]|int != {{{ nobody_uid }}}
-    - item.value[2]|int < {{{ dynamic_uid_min }}} or item.value[2]|int > {{{ dynamic_uid_max }}}
+    - item.value[5] is not regex('/(?:nologin|false)$')
+    - item.value[1]|int >= {{{ uid_min }}}
+    - item.value[1]|int != {{{ nobody_uid }}}
+    - item.value[1]|int < {{{ dynamic_uid_min }}} or item.value[1]|int > {{{ dynamic_uid_max }}}
     - not item.value[4] | regex_search('^\/\w*\/\w{1,}')
