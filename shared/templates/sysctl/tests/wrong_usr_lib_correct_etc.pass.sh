@@ -1,4 +1,7 @@
 #!/bin/bash
+{{% if 'suse' in families %}}
+# platform = Not Applicable
+{{% endif %}}
 {{% if SYSCTLVAL == "" %}}
 # variables = sysctl_{{{ SYSCTLID }}}_value={{{ SYSCTL_CORRECT_VALUE }}}
 {{% endif %}}
