@@ -59,7 +59,8 @@ def _validate_schema(manifest, path):
     except ImportError:
         raise ValueError(
             "The Python module 'jsonschema' is needed to validate the manifest. "
-            "Install it with 'pip install jsonschema' or the python3-jsonschema package")
+            "Install it with 'pip install jsonschema' or the python3-jsonschema package"
+        ) from None
     with open(SCHEMA_PATH, "r") as f:
         schema = json.load(f)
     errors = sorted(
