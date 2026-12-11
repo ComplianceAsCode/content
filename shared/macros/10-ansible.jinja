@@ -182,8 +182,12 @@ value: :code:`Setting={{ varname1 }}`
   and none of them recurses. By default, all files are considered, the checks
   do not recurse and the removal of conflicting values does.
 
+  Set register to capture the result of inserting the correct configuration.
+  The same name with _file_cleanup and _dir_cleanup suffixes captures the
+  removal results, including when the correct line already exists in set_file.
+
 #}}
-{{%- macro ansible_set_config_file_dir(msg, config_file, config_dir, set_file, parameter, separator=' ', separator_regex='\s+', value='', prefix_regex='^\s*', insensitive='false', create='no', validate='', insert_after='', insert_before='', mode='', config_dir_patterns='', rule_title=None) %}}
+{{%- macro ansible_set_config_file_dir(msg, config_file, config_dir, set_file, parameter, separator=' ', separator_regex='\s+', value='', prefix_regex='^\s*', insensitive='false', create='no', validate='', insert_after='', insert_before='', mode='', config_dir_patterns='', rule_title=None, register='') %}}
 {{%- set var_dir = config_dir | replace("/", "_") | replace("-", "_") | replace(".", "_") -%}}
 {{%- set dir_exists = var_dir + "_exists" -%}}
 {{%- set dir_parameter = var_dir + "_has_parameter" -%}}
@@ -193,6 +197,8 @@ value: :code:`Setting={{ varname1 }}`
 {{%- set lineinfile_when = dir_parameter + ".matched > 0" -%}}
 {{%- set new_line = parameter + separator + value -%}}
 {{%- set dir_recurse = 'no' if config_dir_patterns else '' -%}}
+{{%- set file_cleanup = register + '_file_cleanup' if register else '' -%}}
+{{%- set dir_cleanup = register + '_dir_cleanup' if register else '' -%}}
 - name: {{{ rule_title }}} - Check if the parameter {{{ parameter }}} is configured in {{{ config_file }}}
   ansible.builtin.lineinfile:
     path: {{{ config_file }}}
@@ -236,11 +242,11 @@ value: :code:`Setting={{ varname1 }}`
   register: _config_dir_correctly
 - name: '{{{ msg or rule_title }}}'
   block:
-    {{{ ansible_lineinfile("Deduplicate values from " + config_file, config_file, mode=mode, regex=line_regex, insensitive=insensitive, create='no', state='absent')|indent }}}
+    {{{ ansible_lineinfile("Deduplicate values from " + config_file, config_file, mode=mode, regex=line_regex, insensitive=insensitive, create='no', state='absent', register=file_cleanup)|indent }}}
     {{{ ansible_stat("Check if " + config_dir + " exists", path=config_dir, register=dir_exists)|indent }}}
     {{{ ansible_find("Check if the parameter " + parameter + " is present in " + config_dir, paths=config_dir, recurse=(dir_recurse or 'yes'), contains=line_regex, patterns=config_dir_patterns, register=dir_parameter, when=find_when)|indent }}}
-    {{{ ansible_lineinfile("Remove parameter from files in " + config_dir, path="{{ item.path }}", mode=mode, regex=line_regex, insensitive=insensitive, state="absent", with_items=lineinfile_items, when=lineinfile_when)|indent }}}
-    {{{ ansible_lineinfile("Insert correct line to " + set_file, set_file, mode=mode, regex=line_regex, insensitive=insensitive, new_line=new_line, create=create, state='present', validate=validate, insert_after=insert_after, insert_before=insert_before)|indent }}}
+    {{{ ansible_lineinfile("Remove parameter from files in " + config_dir, path="{{ item.path }}", mode=mode, regex=line_regex, insensitive=insensitive, state="absent", with_items=lineinfile_items, when=lineinfile_when, register=dir_cleanup)|indent }}}
+    {{{ ansible_lineinfile("Insert correct line to " + set_file, set_file, mode=mode, regex=line_regex, insensitive=insensitive, new_line=new_line, create=create, state='present', validate=validate, insert_after=insert_after, insert_before=insert_before, register=register)|indent }}}
   when:
     - _config_file_correctly is not skipped
     - (_config_file_correctly.found == 0 and _config_dir_correctly.matched == 0) or ((_config_file_has_parameter.found | int) + (_config_dir_has_parameter.matched | int)) != 1
@@ -2585,60 +2591,47 @@ Part of the grub2_bootloader_argument_absent template.
 
 
 {{#
-  Generic macro to remove RainerScript block entries (action/global/etc) containing a specific pattern.
-  This removes multilined and onelined RainerScript blocks that contain
-  the specified pattern from both rsyslog.conf and rsyslog.d/*.conf files.
+  Remove one-line or multiline RainerScript blocks from rsyslog.conf and
+  rsyslog.d/*.conf. When pattern is set, remove only blocks that assign that
+  parameter. The block expression treats quoted strings and comments as units
+  so a closing parenthesis in either does not terminate the block early.
 
   :parameter rule_title: The title of the rule for task naming
   :type rule_title: str
   :parameter block_type: The RainerScript block type (e.g., "action", "global")
   :type block_type: str
-  :parameter pattern: The pattern to search for within blocks (e.g., "StreamDriverMode")
+  :parameter pattern: The parameter to match (e.g., "StreamDriverMode")
   :type pattern: str
+  :parameter selector: Optional selector before the block (e.g., "cron.*")
+  :type selector: str
+  :parameter register: Optional variable for the replacement results
+  :type register: str
 #}}
-{{%- macro ansible_remove_rainerscript_block_entries(rule_title, block_type, pattern) -%}}
-# noqa command-instead-of-module: this deletes a multilined RainerScript block only when it
-# contains a given directive (sed hold-space loop). The replace/lineinfile modules cannot
-# express "delete the whole block if it contains X" without a fragile DOTALL/lookahead regex,
-# and the companion /etc/rsyslog.d/*.conf task must iterate a file glob, so sed is required.
--   name: "{{{ rule_title }}} - Remove RainerScript {{{ block_type }}}() entries with {{{ pattern }}} from rsyslog.conf"  # noqa: command-instead-of-module
-    ansible.builtin.shell: |
-      sed -i '/^[[:space:]]*{{{ block_type }}}(/ { :a; N; /)/!ba; /{{{ pattern }}}/d }' /etc/rsyslog.conf
-    changed_when: true
+{{%- macro ansible_remove_rainerscript_block_entries(rule_title, block_type, pattern='', selector='', register='') -%}}
+{{%- set block_content -%}}(?:[^()"'\#]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\#[^\n]*(?:\n|$)){{%- endset -%}}
+- name: "{{{ rule_title }}} - Find rsyslog Configuration Files"
+  ansible.builtin.find:
+    paths: /etc/rsyslog.d
+    patterns: '*.conf'
+    recurse: true
+  register: _rsyslog_config_files
 
--   name: "{{{ rule_title }}} - Remove RainerScript {{{ block_type }}}() entries with {{{ pattern }}} from rsyslog.d/*.conf"
-    ansible.builtin.shell: |
-      find /etc/rsyslog.d -type f -name "*.conf" -exec sed -i '/^[[:space:]]*{{{ block_type }}}(/ { :a; N; /)/!ba; /{{{ pattern }}}/d }' {} +
-    changed_when: true
-{{%- endmacro -%}}
-
-
-{{#
-  Macro to remove multilined RainerScript entries using range deletion.
-  This removes entries from a line matching start_pattern to the next line matching end_pattern.
-  Used for cleanup patterns like cron.* action(...) entries.
-
-  :parameter rule_title: The title of the rule for task naming
-  :type rule_title: str
-  :parameter start_pattern: The pattern that marks the start of the range to delete (e.g., "cron\.\*.*action(")
-  :type start_pattern: str
-  :parameter end_pattern: The pattern that marks the end of the range (e.g., ")")
-  :type end_pattern: str
-  :parameter description: Description of what is being removed (e.g., "cron.* action()")
-  :type description: str
-#}}
-{{%- macro ansible_remove_rainerscript_range_entries(rule_title, start_pattern, end_pattern, description) -%}}
-# noqa command-instead-of-module: this deletes a multilined range between two patterns
-# (sed '/start/,/end/d'). The replace/lineinfile modules cannot delete a line range without a
-# fragile DOTALL regex, and the companion /etc/rsyslog.d/*.conf task must iterate a file glob,
-# so sed is required.
--   name: "{{{ rule_title }}} - Remove multilined {{{ description }}} entries from rsyslog.conf"  # noqa: command-instead-of-module
-    ansible.builtin.shell: sed -i '/^{{{ start_pattern }}}/,/{{{ end_pattern }}}/d' /etc/rsyslog.conf
-    changed_when: true
-
--   name: "{{{ rule_title }}} - Remove multilined {{{ description }}} entries from rsyslog.d/*.conf"
-    ansible.builtin.shell: find /etc/rsyslog.d -type f -name "*.conf" -exec sed -i '/^{{{ start_pattern }}}/,/{{{ end_pattern }}}/d' {} +
-    changed_when: true
+- name: "{{{ rule_title }}} - Remove {{{ selector + ' ' if selector else '' }}}{{{ block_type }}}() Blocks{{{ ' Setting ' + pattern if pattern else '' }}}"
+  ansible.builtin.replace:
+    path: '{{ item }}'
+    regexp: |-
+      (?imx)
+      ^[ \t]*{{{ (selector | escape_regex) + '[ \\t]+' if selector else '' }}}{{{ block_type }}}[ \t]*\(
+      {{%- if pattern %}}
+      (?={{{ block_content }}}*?\b{{{ pattern }}}[ \t]*=)
+      {{%- endif %}}
+      {{{ block_content }}}*
+      \)[ \t]*(?:\#[^\n]*)?(?:\n|$)
+    replace: ''
+  loop: "{{ ['/etc/rsyslog.conf'] + (_rsyslog_config_files.files | map(attribute='path') | list) }}"
+  {{%- if register %}}
+  register: {{{ register }}}
+  {{%- endif %}}
 {{%- endmacro -%}}
 
 {{#
