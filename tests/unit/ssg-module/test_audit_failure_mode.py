@@ -223,3 +223,21 @@ def test_reinclusion_refreshes_correctness_after_value_and_file_changes(tmp_path
     assert first.read_text() == "-f 1\n-e 2\n"
     assert second.read_text() == "-f 1\n"
     assert run_remediation(tmp_path, failure, value="1") == 0
+
+
+@pytest.mark.parametrize("marker", [
+    "-e2 # Preserve immutable note", "-e 2 # Preserve immutable note", "-e2\r", "-e 2\r",
+])
+def test_failure_mode_precedes_inline_commented_immutable_marker(tmp_path, marker):
+    paths = prepare_files(tmp_path, marker + "\n-f 2\n")
+    tasks = render_rule("audit_rules_system_shutdown")
+    before = {path: path.read_bytes() for path in paths}
+    predicted = run_remediation(tmp_path, tasks, check=True)
+    assert {path: path.read_bytes() for path in paths} == before
+    changed = run_remediation(tmp_path, tasks)
+    for path in paths:
+        assert path.read_text().splitlines() == ["-f 2", marker.rstrip("\r")]
+        assert marker.encode() in path.read_bytes()
+    assert predicted > 0 and changed > 0
+    assert run_remediation(tmp_path, tasks) == 0
+    assert run_remediation(tmp_path, tasks, check=True) == 0
