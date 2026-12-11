@@ -1,0 +1,31 @@
+---
+# platform = multi_platform_ocp
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: upgrade-admin-gatekeeper
+  namespace: openshift-config
+  annotations:
+    kubernetes.io/description: "Out-of-the-box role for upgrade administration (admin-acks and admin-gates ConfigMap access in openshift-config)."
+    rbac.authorization.kubernetes.io/autoupdate: "false"
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    resourceNames:
+      - admin-acks
+    verbs:
+      - get
+      - patch
+      - update
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    resourceNames:
+      - admin-gates
+    verbs:
+      - get
+      - list
+      - watch

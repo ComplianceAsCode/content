@@ -1,0 +1,55 @@
+{{% set api_path = '/apis/rbac.authorization.k8s.io/v1/clusterroles/upgrade-admin-core' %}}
+{{% set jq_filter = '[ . as $o | ([ $o.rules[] | {a:((.apiGroups//[])|sort), r:((.resources//[])|sort), v:((.verbs//[])|sort), n:((.resourceNames//[])|sort)} ]|sort) as $actual | ([ ([{"apiGroups":["config.openshift.io"],"resources":["clusterversions"],"verbs":["get","list","watch","patch","update"]},{"apiGroups":["config.openshift.io"],"resources":["clusteroperators","clusteroperators/status"],"verbs":["get","list","watch"]},{"apiGroups":["machineconfiguration.openshift.io"],"resources":["machineconfigpools","machineconfigs"],"verbs":["get","list","watch"]},{"apiGroups":[""],"resources":["nodes"],"verbs":["get","list","watch"]},{"apiGroups":[""],"resources":["events"],"verbs":["get","list","watch"]},{"apiGroups":["updateservice.operator.openshift.io"],"resources":["updateservices"],"verbs":["get","list","watch"]}])[] | {a:((.apiGroups//[])|sort), r:((.resources//[])|sort), v:((.verbs//[])|sort), n:((.resourceNames//[])|sort)} ]|sort) as $expected | (($actual==$expected) and (($o.metadata.annotations["rbac.authorization.kubernetes.io/autoupdate"]//"")=="false")) ]' %}}
+
+documentation_complete: true
+
+
+title: 'The upgrade-admin-core ClusterRole matches its canonical definition'
+
+description: |-
+  Ensure that the <tt>upgrade-admin-core</tt> ClusterRole matches its canonical least-privilege
+  definition exactly. The rules are compared semantically (the order of rules, API groups,
+  resources, verbs and resource names is ignored), so any added, removed or widened permission
+  causes the check to fail. The <tt>rbac.authorization.kubernetes.io/autoupdate</tt> annotation
+  must also be set to <tt>false</tt> so that the role is not reset on API server restart.
+  A remediation is provided that creates the role when it is missing and, when applied, sets it
+  to the canonical definition. Later tampering is reported as a failure on the next scan but is
+  not reverted automatically.
+  Enabling remediation requires the RBAC prerequisite described in
+  <tt>docs/apr_upgrade_admin_rbac/</tt>.
+
+rationale: |-
+  The upgrade administration role must only grant the permissions needed to start and manage
+  cluster upgrades. Any deviation from the canonical definition, such as extra resources,
+  additional or wildcard verbs, or unpinned resource names, could allow privilege escalation
+  beyond the intended scope.
+
+identifiers:
+  cce@ocp4: CCE-86541-0
+
+severity: medium
+
+ocil_clause: 'the role does not match its canonical definition'
+
+ocil: |-
+    To verify that the <tt>upgrade-admin-core</tt> ClusterRole is configured correctly, run the following command:
+    <pre>$ oc get clusterrole upgrade-admin-core -o yaml</pre>
+    and confirm that the rules exactly match the canonical least-privilege definition, and that the
+    <tt>rbac.authorization.kubernetes.io/autoupdate</tt> annotation is set to <tt>"false"</tt>.
+
+warnings:
+- general: |-
+    {{{ openshift_filtered_cluster_setting({api_path: jq_filter}) | indent(4) }}}
+
+template:
+  name: yamlfile_value
+  vars:
+    ocp_data: "true"
+    filepath: {{{ openshift_filtered_path(api_path, jq_filter) }}}
+    yamlpath: '[:]'
+    entity_check: 'all'
+    values:
+    - value: true
+      type: "boolean"
+      operation: "equals"
+      entity_check: "all"

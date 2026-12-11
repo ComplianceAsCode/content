@@ -1,0 +1,62 @@
+---
+# platform = multi_platform_ocp
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: upgrade-admin-core
+  annotations:
+    kubernetes.io/description: "Out-of-the-box role for upgrade administration (cluster-scoped permissions)."
+    rbac.authorization.kubernetes.io/autoupdate: "false"
+rules:
+  - apiGroups:
+      - "config.openshift.io"
+    resources:
+      - clusterversions
+    verbs:
+      - get
+      - list
+      - watch
+      - patch
+      - update
+  - apiGroups:
+      - "config.openshift.io"
+    resources:
+      - clusteroperators
+      - clusteroperators/status
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - "machineconfiguration.openshift.io"
+    resources:
+      - machineconfigpools
+      - machineconfigs
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - ""
+    resources:
+      - nodes
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - ""
+    resources:
+      - events
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - "updateservice.operator.openshift.io"
+    resources:
+      - updateservices
+    verbs:
+      - get
+      - list
+      - watch

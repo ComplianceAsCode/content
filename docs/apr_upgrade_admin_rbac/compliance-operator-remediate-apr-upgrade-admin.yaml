@@ -1,0 +1,62 @@
+# Optional, opt-in prerequisite for auto-remediating the administrative
+# persona (apr) upgrade-admin roles (upgrade-admin-core ClusterRole and
+# upgrade-admin-gatekeeper Role).
+#
+# Kubernetes RBAC escalation prevention: a principal may create/update a
+# (Cluster)Role only if it already holds every permission the role grants
+# (or holds the `escalate` verb). This manifest deliberately does NOT grant
+# `escalate` (nor `bind`, nor `*`). Instead it grants the compliance-operator
+# ServiceAccount exactly the permissions the upgrade-admin roles themselves contain,
+# plus role management. Nothing beyond that is granted.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: compliance-operator-remediate-apr-upgrade-admin
+rules:
+  # (A) Role management: lets the operator create/overwrite the upgrade-admin roles.
+  # Cluster-wide grant also covers the namespaced gatekeeper Role in
+  # openshift-config.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles", "roles"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # (B) Union of the permissions granted by upgrade-admin-core and
+  # upgrade-admin-gatekeeper. Required so escalation prevention allows the
+  # operator to create roles containing these rules without `escalate`.
+  - apiGroups: ["config.openshift.io"]
+    resources: ["clusterversions"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+  - apiGroups: ["config.openshift.io"]
+    resources: ["clusteroperators", "clusteroperators/status"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["machineconfiguration.openshift.io"]
+    resources: ["machineconfigpools", "machineconfigs"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["updateservice.operator.openshift.io"]
+    resources: ["updateservices"]
+    verbs: ["get", "list", "watch"]
+  # For the gatekeeper Role. Intentionally NOT pinned with resourceNames:
+  # resourceNames cannot scope list/watch, and this broader grant still
+  # covers the narrower pinned rule in the role the operator creates.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: compliance-operator-remediate-apr-upgrade-admin
+subjects:
+  - kind: ServiceAccount
+    name: compliance-operator
+    namespace: openshift-compliance
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: compliance-operator-remediate-apr-upgrade-admin
