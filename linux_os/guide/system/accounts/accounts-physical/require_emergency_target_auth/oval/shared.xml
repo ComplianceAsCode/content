@@ -43,7 +43,7 @@
     <ind:instance datatype="int">1</ind:instance>
   </ind:textfilecontent54_object>
 
-{{% if 'suse' in families or 'rhel' in product or product == 'fedora' 'ol' in families  %}}
+{{% if 'suse' in families or 'rhel' in product or product == 'fedora' or 'ol' in families  %}}
   <ind:textfilecontent54_test check="all" check_existence="all_exist"
     comment="Tests that
     /usr/lib/systemd/systemd-sulogin-shell

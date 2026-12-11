@@ -1,6 +1,6 @@
 # platform = multi_platform_all
 
-{{% if 'suse' in families or 'rhel' in product or product == 'fedora' 'ol' in families  %}}
+{{% if 'suse' in families or 'rhel' in product or product == 'fedora' or 'ol' in families  %}}
 service_dropin_cfg_dir="/etc/systemd/system/emergency.service.d"
 service_dropin_file="${service_dropin_cfg_dir}/10-oscap.conf"
 {{% else %}}
