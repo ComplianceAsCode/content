@@ -29,7 +29,7 @@
 
 - name: "{{{ rule_title }}} - Update /etc/audit/rules.d/cron_exec.rules to audit cron execution"
   ansible.builtin.lineinfile:
-    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
     firstmatch: true
     path: /etc/audit/rules.d/cron_exec.rules
     line: "{{  item.rule  }}"
@@ -43,7 +43,7 @@
 
 - name: "{{{ rule_title }}} - Update /etc/audit/audit.rules to audit cron execution"
   ansible.builtin.lineinfile:
-    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
     firstmatch: true
     path: /etc/audit/audit.rules
     line: "{{  item.rule  }}"
@@ -54,4 +54,7 @@
     - '"auditd.service" in ansible_facts.services'
   register: auditctl_cron_exec_update_result
   with_items: "{{ cron_exec_audit_rules }}"
+
+
+{{{ ansible_audit_preserve_immutable_order("['/etc/audit/rules.d/cron_exec.rules', '/etc/audit/audit.rules']", result="cron_exec_order_update", when="\"auditd.service\" in ansible_facts.services") }}}
 

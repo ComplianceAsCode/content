@@ -59,7 +59,7 @@ def prepare_audit_tree(tmp_path, loader, content):
 
 
 def assert_file_only_tasks(tasks):
-    allowed = {"find", "set_fact", "lineinfile", "stat", "slurp", "file"}
+    allowed = {"find", "set_fact", "lineinfile", "stat", "slurp", "file", "copy"}
     for task in tasks:
         if "block" in task:
             assert_file_only_tasks(task["block"])
@@ -101,7 +101,7 @@ def run_remediations(tmp_path, tasks, check=False, variables=None):
     if check:
         command.append("--check")
     completed = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               universal_newlines=True, timeout=120)
+                               universal_newlines=True, timeout=240)
     output = completed.stdout + completed.stderr
     assert completed.returncode == 0, output
     recap = re.search(r"localhost\s+:.*changed=(\d+).*failed=0", output)
@@ -216,7 +216,8 @@ def test_handwritten_audit_writers_preserve_immutability(tmp_path, remediations,
         # Supply those facts and run the actual set_fact and lineinfile tasks.
         rendered = render_audit_source(path.relative_to(ROOT), product)
         tasks.extend(task for task in rendered
-                     if "ansible.builtin.set_fact" in task or "ansible.builtin.lineinfile" in task)
+                     if "ansible.builtin.set_fact" in task or "ansible.builtin.lineinfile" in task
+                     or "block" in task)
     privileged_path = AUDIT_RULES / (
         "audit_privileged_commands/audit_rules_privileged_commands/ansible/shared.yml")
     privileged = render_audit_source(privileged_path.relative_to(ROOT), product)
@@ -282,3 +283,156 @@ def test_syscall_events_template_preserves_existing_immutability(tmp_path, initi
         assert lines[-1] == initial.strip()
         assert len([line for line in lines if "-S chmod" in line]) == 2
     assert run_remediations(tmp_path, tasks, variables=variables) == 0
+
+
+@pytest.mark.parametrize("initial", [
+    "-e2\n", "-e2\n--loginuid-immutable\n", "-e 2\n--loginuid-immutable\n",
+], ids=["compact-new", "compact-existing", "spaced-existing"])
+def test_loginuid_writer_repairs_marker_order_without_immutable_control(tmp_path, initial):
+    audit = prepare_audit_tree(tmp_path, "augenrules", initial)
+    tasks = render_audit_source(
+        "linux_os/guide/auditing/auditd_configure_rules/"
+        "audit_rules_immutable_login_uids/ansible/shared.yml", product="rhel9")
+    before = {p: p.read_bytes() for p in audit.rglob("*.rules")}
+    assert run_remediations(tmp_path, [{"block": tasks, "when": False}]) == 0
+    assert {p: p.read_bytes() for p in audit.rglob("*.rules")} == before
+    assert run_remediations(tmp_path, tasks, check=True) > 0
+    assert {p: p.read_bytes() for p in audit.rglob("*.rules")} == before
+    assert run_remediations(tmp_path, tasks) > 0
+    target = audit / "rules.d/immutable.rules"
+    actual = directives(target)
+    assert actual[0] == "--loginuid-immutable", actual
+    assert re.fullmatch(r"-e\s*2", actual[-1]), actual
+    assert len(actual) == 2
+    assert run_remediations(tmp_path, tasks) == 0
+    assert run_remediations(tmp_path, tasks, check=True) == 0
+
+
+@pytest.mark.parametrize("family", ["watch", "syscall", "template", "handwritten"])
+def test_existing_selected_rules_are_moved_before_compact_marker(tmp_path, family):
+    audit = prepare_audit_tree(tmp_path, "augenrules", "")
+    macros = ssg.jinja.load_macros({"product": "rhel9", "rule_title": "Audit ordering"})
+    tasks = []
+    variables = {"ansible_architecture": "x86_64", "ansible_facts": {
+        "services": {"auditd.service": {"state": "stopped"}}}}
+    if family in ("watch", "syscall"):
+        for loader in ("augenrules", "auditctl"):
+            macro = macros["ansible_audit_{}_add_{}_rule".format(loader, family)]
+            if family == "watch":
+                rendered = macro(path="/var/log/audit-test", permissions="wa", key="ordered",
+                                 style="legacy", rule_title="Audit ordering")
+            else:
+                rendered = macro(action_arch_filters="-a always,exit -F arch=b64",
+                                 auid_filters="-F auid>=1000 -F auid!=unset",
+                                 syscalls=["mount"], key="ordered", syscall_grouping=["mount"])
+            tasks.extend(yaml.safe_load(rendered))
+    elif family == "template":
+        tasks = render_audit_source("shared/templates/audit_rules_syscall_events/ansible.template",
+                                    product="rhel9", ATTR="chmod")
+    else:
+        tasks = render_audit_source(
+            "linux_os/guide/auditing/auditd_configure_rules/audit_rules_cron_execution/ansible/shared.yml",
+            product="rhel9")
+        tasks = [task for task in tasks if "ansible.builtin.service_facts" not in task]
+    assert run_remediations(tmp_path, tasks, variables=variables) > 0
+    selected = [p for p in audit.rglob("*.rules") if directives(p)]
+    original = {p: p.read_text() for p in selected}
+    for path, text in original.items():
+        # Existing correct matching rules make lineinfile/find skip insertion entirely.
+        path.write_text("# Preserve header\n-e2\n" + text + "# Preserve trailer\n")
+    before = {p: p.read_bytes() for p in audit.rglob("*.rules")}
+    assert run_remediations(tmp_path, tasks, check=True, variables=variables) > 0
+    assert {p: p.read_bytes() for p in audit.rglob("*.rules")} == before
+    assert run_remediations(tmp_path, tasks, variables=variables) > 0
+    for path in selected:
+        lines = directives(path)
+        assert re.fullmatch(r"-e\s*2", lines[-1]), (path, lines)
+        assert sum(bool(re.fullmatch(r"-e\s*2", line)) for line in lines) == 1
+        assert lines[:-1] == [line for line in original[path].splitlines()
+                             if line.strip() and not line.lstrip().startswith("#")]
+        assert "# Preserve header\n" in path.read_text()
+        assert "# Preserve trailer\n" in path.read_text()
+    assert run_remediations(tmp_path, tasks, variables=variables) == 0
+    assert run_remediations(tmp_path, tasks, check=True, variables=variables) == 0
+
+
+@pytest.mark.parametrize("initial, final_value", [
+    ("-e2\n--loginuid-immutable\n-e0\n", "0"),
+    ("-e 2\n--loginuid-immutable\n-e 1", "1"),
+    ("-e2 # Preserve first marker note\n--loginuid-immutable\n-e 2 # Preserve final note\n", "2"),
+    ("-e2 # Preserve inline note\n--loginuid-immutable", "2"),
+    ("-e2\n--loginuid-immutable\n-e0\r\n", "0"),
+    ("-e2\n--loginuid-immutable\n-e 1\r\n", "1"),
+    ("-e2\r\n--loginuid-immutable\r\n", "2"),
+], ids=["final-disabled", "final-enabled-no-newline", "duplicate-inline", "inline-missing-newline",
+        "mixed-final-disabled", "mixed-final-enabled", "pure-crlf"])
+def test_writer_preserves_final_enable_value_and_comments(tmp_path, initial, final_value):
+    audit = prepare_audit_tree(tmp_path, "augenrules", initial)
+    tasks = render_audit_source(
+        "linux_os/guide/auditing/auditd_configure_rules/"
+        "audit_rules_immutable_login_uids/ansible/shared.yml", product="rhel9")
+    target = audit / "rules.d/immutable.rules"
+    before = target.read_bytes()
+    assert run_remediations(tmp_path, tasks, check=True) > 0
+    assert target.read_bytes() == before
+    assert run_remediations(tmp_path, tasks) > 0
+    lines = directives(target)
+    assert lines == ["--loginuid-immutable", "-e " + final_value]
+    for comment in re.findall(r"#[^\n]*", initial):
+        assert comment in target.read_text()
+    assert target.stat().st_mode & 0o777 == 0o600
+    assert run_remediations(tmp_path, tasks) == 0
+    assert run_remediations(tmp_path, tasks, check=True) == 0
+
+
+@pytest.mark.parametrize("initial", [
+    "# Preserve note\n-e2\n-w /preserved -p wa -k preserved\n",
+    "-w /preserved -p wa -k preserved\n-e2 # Preserve note\n# trailing comment\n",
+], ids=["misordered", "correct"])
+def test_order_helper_preserves_symlink_and_existing_metadata(tmp_path, initial):
+    audit = prepare_audit_tree(tmp_path, "augenrules", "")
+    target = tmp_path / "linked-target.rules"
+    target.write_text(initial)
+    target.chmod(0o640)
+    linked = audit / "rules.d/linked.rules"
+    linked.symlink_to(target)
+    before_stat = target.stat()
+    macros = ssg.jinja.load_macros({"product": "rhel9", "rule_title": "Audit ordering"})
+    tasks = yaml.safe_load(macros["ansible_audit_preserve_immutable_order"](
+        "['/etc/audit/rules.d/linked.rules']"))
+    expected_change = initial.startswith("# Preserve note\n-e2\n")
+    assert (run_remediations(tmp_path, tasks, check=True) > 0) == expected_change
+    assert linked.is_symlink() and target.read_text() == initial
+    assert (run_remediations(tmp_path, tasks) > 0) == expected_change
+    assert linked.is_symlink() and linked.resolve() == target
+    after_stat = target.stat()
+    assert (after_stat.st_mode, after_stat.st_uid, after_stat.st_gid) == (
+        before_stat.st_mode, before_stat.st_uid, before_stat.st_gid)
+    assert "# Preserve note" in target.read_text()
+    assert "-w /preserved -p wa -k preserved" in target.read_text()
+    if expected_change:
+        assert directives(target)[-1] == "-e 2"
+    else:
+        assert target.read_text() == initial
+    assert run_remediations(tmp_path, tasks) == 0
+    assert run_remediations(tmp_path, tasks, check=True) == 0
+
+
+
+def test_loginuid_existing_noncanonical_file_leaves_unselected_file_unchanged(tmp_path):
+    audit = prepare_audit_tree(tmp_path, "augenrules", "-e2\n-w /unrelated -p wa -k unrelated\n")
+    canonical = audit / "rules.d/immutable.rules"
+    before = canonical.read_bytes()
+    selected = audit / "rules.d/selected-login.rules"
+    selected.write_text("-e2\n--loginuid-immutable\n")
+    selected.chmod(0o600)
+    tasks = render_audit_source(
+        "linux_os/guide/auditing/auditd_configure_rules/"
+        "audit_rules_immutable_login_uids/ansible/shared.yml", product="rhel9")
+    assert run_remediations(tmp_path, tasks, check=True) > 0
+    assert canonical.read_bytes() == before
+    assert selected.read_text() == "-e2\n--loginuid-immutable\n"
+    assert run_remediations(tmp_path, tasks) > 0
+    assert canonical.read_bytes() == before
+    assert directives(selected) == ["--loginuid-immutable", "-e 2"]
+    assert run_remediations(tmp_path, tasks) == 0

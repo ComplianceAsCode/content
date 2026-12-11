@@ -23,7 +23,7 @@
 
 - name: "{{{ rule_title }}} - Update /etc/audit/rules.d/audit.rules to audit gpasswd"
   ansible.builtin.lineinfile:
-    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
     firstmatch: true
     path: /etc/audit/rules.d/audit.rules
     line: "{{ item.rule }}"
@@ -37,7 +37,7 @@
 
 - name: "{{{ rule_title }}} - Update /etc/audit/audit.rules to audit gpasswd"
   ansible.builtin.lineinfile:
-    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
     firstmatch: true
     path: /etc/audit/audit.rules
     line: "{{ item.rule }}"
@@ -49,10 +49,13 @@
   register: auditctl_gpasswd_update_result
   with_items: "{{ gpasswd_audit_rules }}"
 
+
+{{{ ansible_audit_preserve_immutable_order("['/etc/audit/rules.d/audit.rules', '/etc/audit/audit.rules']", result="gpasswd_order_update", when="\"auditd.service\" in ansible_facts.services") }}}
+
 # noqa command-instead-of-module: auditd sets RefuseManualStop=yes, so the service/systemd
 # modules cannot restart it; the SysV 'service auditd restart' wrapper is the supported method.
 - name: "{{{ rule_title }}} - Restart auditd"  # noqa: command-instead-of-module
   ansible.builtin.command: /usr/sbin/service auditd restart
   changed_when: true
   when:
-    - augenrules_gpasswd_update_result is changed or auditctl_gpasswd_update_result is changed
+    - augenrules_gpasswd_update_result is changed or auditctl_gpasswd_update_result is changed or gpasswd_order_update is changed

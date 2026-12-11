@@ -55,7 +55,7 @@
 {{% if product in ["fedora", "rhel10"] %}}
     - name: {{{ rule_title }}} - Ensure Rules for All Privileged Commands in augenrules Format 32-bit
       ansible.builtin.lineinfile:
-        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
+        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
         firstmatch: true
         path: /etc/audit/rules.d/privileged.rules
         line: '-a always,exit -F arch=b32 -F path={{ item }} -F perm=x -F auid>={{{ auid }}} -F auid!=unset -F key=privileged'
@@ -67,7 +67,7 @@
 
     - name: {{{ rule_title }}} - Ensure Rules for All Privileged Commands in auditctl Format 32-bit
       ansible.builtin.lineinfile:
-        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
+        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
         firstmatch: true
         path: /etc/audit/audit.rules
         line: '-a always,exit -F arch=b32 -F path={{ item }} -F perm=x -F auid>={{{ auid }}} -F auid!=unset -F key=privileged'
@@ -79,7 +79,7 @@
 
     - name: {{{ rule_title }}} - Ensure Rules for All Privileged Commands in augenrules Format 64-bit
       ansible.builtin.lineinfile:
-        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
+        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
         firstmatch: true
         path: /etc/audit/rules.d/privileged.rules
         line: '-a always,exit -F arch=b64 -F path={{ item }} -F perm=x -F auid>={{{ auid }}} -F auid!=unset -F key=privileged'
@@ -92,7 +92,7 @@
 
     - name: {{{ rule_title }}} - Ensure Rules for All Privileged Commands in auditctl Format 64-bit
       ansible.builtin.lineinfile:
-        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
+        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
         firstmatch: true
         path: /etc/audit/audit.rules
         line: '-a always,exit -F arch=b64 -F path={{ item }} -F perm=x -F auid>={{{ auid }}} -F auid!=unset -F key=privileged'
@@ -105,7 +105,7 @@
 {{% else %}}
     - name: {{{ rule_title }}} - Ensure Rules for All Privileged Commands in augenrules Format
       ansible.builtin.lineinfile:
-        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
+        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
         firstmatch: true
         path: /etc/audit/rules.d/privileged.rules
         line: '-a always,exit -F path={{ item }} -F perm=x -F auid>={{{ auid }}} -F auid!=unset -F key=privileged'
@@ -117,7 +117,7 @@
 
     - name: {{{ rule_title }}} - Ensure Rules for All Privileged Commands in auditctl Format
       ansible.builtin.lineinfile:
-        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
+        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
         firstmatch: true
         path: /etc/audit/audit.rules
         line: '-a always,exit -F path={{ item }} -F perm=x -F auid>={{{ auid }}} -F auid!=unset -F key=privileged'
@@ -148,4 +148,5 @@
         - files
       when:
         - item.1.path != '/etc/audit/rules.d/privileged.rules'
+    {{{ ansible_audit_preserve_immutable_order("['/etc/audit/rules.d/privileged.rules', '/etc/audit/audit.rules']", when="privileged_commands | length > 0") | indent(4) }}}
   when: privileged_commands is defined

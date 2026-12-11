@@ -25,7 +25,7 @@
 
 - name: "{{{ rule_title }}} - Update /etc/audit/rules.d/logins.rules to audit lastlog"
   ansible.builtin.lineinfile:
-    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
     firstmatch: true
     path: /etc/audit/rules.d/logins.rules
     line: "{{ item.rule }}"
@@ -39,7 +39,7 @@
 
 - name: "{{{ rule_title }}} - Update /etc/audit/audit.rules to audit lastlog"
   ansible.builtin.lineinfile:
-    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*$'
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
     firstmatch: true
     path: /etc/audit/audit.rules
     line: "{{ item.rule }}"
@@ -51,10 +51,13 @@
   register: auditctl_lastlog_update_result
   with_items: "{{ lastlog_audit_rules }}"
 
+
+{{{ ansible_audit_preserve_immutable_order("['/etc/audit/rules.d/logins.rules', '/etc/audit/audit.rules']", result="lastlog_order_update", when="\"auditd.service\" in ansible_facts.services") }}}
+
 # noqa command-instead-of-module: auditd sets RefuseManualStop=yes, so the service/systemd
 # modules cannot restart it; the SysV 'service auditd restart' wrapper is the supported method.
 - name: "{{{ rule_title }}} - Restart auditd"  # noqa: command-instead-of-module
   ansible.builtin.command: /usr/sbin/service auditd restart
   changed_when: true
   when:
-    - augenrules_lastlog_update_result is changed or auditctl_lastlog_update_result is changed
+    - augenrules_lastlog_update_result is changed or auditctl_lastlog_update_result is changed or lastlog_order_update is changed
