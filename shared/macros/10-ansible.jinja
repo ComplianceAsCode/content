@@ -558,7 +558,61 @@ regex_replace("\\", "")
 
 
 {{#
+Keep an existing immutable directive after active rules in selected audit files.
+This also repairs rules which lineinfile/find considered present behind the marker.
+Never enable immutability when it was absent. Preserve unrelated lines and comments;
+only files with active directives after a spaced or compact -e2 marker are rewritten.
+Preserve the last existing enable value (0, 1 or 2), as used by augenrules; do not
+turn a later -e0/-e1 into immutability. Keep inline comments as standalone comments.
+The final content is installed atomically rather than temporarily removing immutability.
+
+:param files: An Ansible expression evaluating to a list of selected file paths
+:param result: Register name for the content update, for callers which reload auditd
+:param when: Ansible condition selecting the same files as the calling rule
+#}}
+{{% macro ansible_audit_preserve_immutable_order(files, result='audit_immutable_order_update', when='true') -%}}
+- name: Keep existing audit immutability after selected rules
+  block:
+    - name: Inspect selected audit files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: true
+      loop: "{{ ({{{ files }}}) | unique }}"
+      register: audit_order_file_stats
+
+    - name: Read existing selected audit files
+      ansible.builtin.slurp:
+        src: "{{ item.item }}"
+      loop: "{{ audit_order_file_stats.results | selectattr('stat.exists') | list }}"
+      register: audit_order_file_contents
+
+    - name: Put existing immutability after active audit directives
+      ansible.builtin.copy:
+        dest: "{{ item.source }}"
+        follow: true
+        mode: "{{ item.item.stat.mode }}"
+        content: >-
+          {{ item.content | b64decode |
+             regex_replace('(?m)^[ \t]*-e[ \t]*[012][ \t]*(#[^\r\n]*)?(?:\r?\n|\r?$)', '\1\n') |
+             regex_replace('(?<!\n)\Z', '\n') |
+             regex_replace('\Z', '-e ' ~ (item.content | b64decode |
+               regex_findall('(?m)^[ \t]*-e[ \t]*([012])[ \t]*(?:#[^\r\n]*)?\r?$') | last) ~ '\n') }}
+      loop: "{{ audit_order_file_contents.results }}"
+      when: >-
+        item.content | b64decode is search(
+          '(?m)^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?\n(?=[\s\S]*^[ \t]*[^#\s])')
+      register: {{{ result }}}
+  when: >-
+    {{{ when }}}
+{{%- endmacro %}}
+
+
+{{#
 The following macro remediates one audit watch rule in :code:`/etc/audit/rules.d` directory.
+
+Audit writers insert new rules before an existing ``-e 2`` directive because auditctl
+cannot load rules after it. When no immutable directive exists, insertion falls back
+to the end of the file without enabling immutability.
 
 :param path: path to watch
 :type path: str
@@ -614,9 +668,13 @@ The following macro remediates one audit watch rule in :code:`/etc/audit/rules.d
 {{% else %}}
     line: "-w {{{ path }}} -p {{{ permissions }}} -k {{{ key }}}"
 {{% endif %}}
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
+    firstmatch: true
     create: yes
     mode: '0600'
   when: find_existing_watch_rules_d.matched is defined and find_existing_watch_rules_d.matched == 0
+
+{{{ ansible_audit_preserve_immutable_order("(find_existing_watch_rules_d.files | map(attribute='path') | list) if find_existing_watch_rules_d.matched > 0 else all_files") }}}
 {{%- endmacro %}}
 
 
@@ -658,9 +716,13 @@ The following macro remediates one audit watch rule in :code:`/etc/audit/audit.r
 {{% endif %}}
     state: present
     dest: /etc/audit/audit.rules
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
+    firstmatch: true
     create: yes
     mode: '0600'
   when: find_existing_watch_audit_rules.matched is defined and find_existing_watch_audit_rules.matched == 0
+
+{{{ ansible_audit_preserve_immutable_order("['/etc/audit/audit.rules']") }}}
 {{%- endmacro %}}
 
 
@@ -752,10 +814,14 @@ The macro requires following parameters:
   ansible.builtin.lineinfile:
     path: '{{ audit_file }}'
     line: "{{{ action_arch_filters }}}{{{ syscall_flag }}}{{ syscalls | join(',') }}{{{ other_filters }}}{{{ auid_filters}}} -F key={{{ key }}}"
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
+    firstmatch: true
     create: true
     mode: g-rwx,o-rwx
     state: present
   when: syscalls_found | length == 0
+
+{{{ ansible_audit_preserve_immutable_order("found_paths + [audit_file]") }}}
 {{%- endmacro %}}
 
 
@@ -830,10 +896,14 @@ The following macro remediates Audit syscall rule in :code:`/etc/audit/audit.rul
   ansible.builtin.lineinfile:
     path: '{{ audit_file }}'
     line: "{{{ action_arch_filters }}}{{{ syscall_flag }}}{{ syscalls | join(',') }}{{{ other_filters }}}{{{ auid_filters}}} -F key={{{ key }}}"
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
+    firstmatch: true
     create: true
     mode: g-rwx,o-rwx
     state: present
   when: syscalls_found | length == 0
+
+{{{ ansible_audit_preserve_immutable_order("[audit_file]") }}}
 {{%- endmacro %}}
 
 

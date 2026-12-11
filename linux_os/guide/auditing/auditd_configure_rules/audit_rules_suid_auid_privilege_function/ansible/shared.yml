@@ -40,6 +40,8 @@
 
 - name: Update /etc/audit/rules.d/user_emulation.rules to audit privileged functions
   ansible.builtin.lineinfile:
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
+    firstmatch: true
     path: /etc/audit/rules.d/user_emulation.rules
     line: "{{  item.rule  }}"
     regexp: "{{ item.regex }}"
@@ -53,6 +55,8 @@
 
 - name: Update Update /etc/audit/audit.rules to audit privileged functions
   ansible.builtin.lineinfile:
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
+    firstmatch: true
     path: /etc/audit/audit.rules
     line: "{{  item.rule  }}"
     regexp: "{{ item.regex }}"
@@ -63,6 +67,9 @@
     - '"auditctl" in check_rules_scripts_result.stdout'
   register: auditctl_audit_rules_privilege_function_update_result
   with_items: "{{ suid_audit_rules }}"
+
+{{{ ansible_audit_preserve_immutable_order("(['/etc/audit/rules.d/user_emulation.rules'] if 'augenrules' in check_rules_scripts_result.stdout else []) + (['/etc/audit/audit.rules'] if 'auditctl' in check_rules_scripts_result.stdout else [])", result="suid_auid_order_update", when="\"auditd.service\" in ansible_facts.services") }}}
+
 # restarting auditd through systemd doesn't work, see: https://access.redhat.com/solutions/5515011
 # noqa command-instead-of-module: auditd sets RefuseManualStop=yes, so the service/systemd
 # modules cannot restart it; the SysV 'service auditd restart' wrapper is the supported method.
@@ -71,6 +78,6 @@
   changed_when: true
   when:
     - (augenrules_audit_rules_privilege_function_update_result.changed or
-       auditctl_audit_rules_privilege_function_update_result.changed)
+       auditctl_audit_rules_privilege_function_update_result.changed or suid_auid_order_update.changed)
     - ("auditd.service" in ansible_facts.services and
        ansible_facts.services["auditd.service"].state == "running")
