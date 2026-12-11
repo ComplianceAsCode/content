@@ -12,15 +12,59 @@
     patterns: "*.rules"
   register: find_rules_d
 
-- name: Remove the -f option from all Audit config files
+# Include compact -f forms when finding conflicting failure-mode directives.
+- name: Remove the -f option from other Audit rules files
   ansible.builtin.lineinfile:
     path: "{{ item }}"
-    regexp: '^\s*(?:-f)\s+.*$'
+    regexp: '^[ \t]*-f.*$'
     state: absent
-  loop: "{{ find_rules_d.files | map(attribute='path') | list + ['/etc/audit/audit.rules'] }}"
+  loop: "{{ find_rules_d.files | map(attribute='path') | reject('equalto', '/etc/audit/rules.d/immutable.rules') | list }}"
+
+- name: Check if Audit failure mode target files exist
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: audit_failure_files_stat
+  loop:
+    - "/etc/audit/audit.rules"
+    - "/etc/audit/rules.d/immutable.rules"
+
+- name: Read existing Audit failure mode target files
+  ansible.builtin.slurp:
+    src: "{{ item.item }}"
+  register: audit_failure_files_content
+  loop: "{{ audit_failure_files_stat.results }}"
+  when: item.stat.exists
+
+- name: Check for a unique selected Audit failure mode before any immutable marker
+  ansible.builtin.set_fact:
+    audit_failure_mode_correct_files: >-
+      {{
+        audit_failure_mode_correct_files | default({})
+        | combine({item.item.item: (
+          audit_failure_file_content | regex_findall('^[ \t]*-f', multiline=True) | length == 1
+          and audit_failure_file_content is search(
+            '^-f[ \t]+' ~ (var_audit_failure_mode | string | regex_escape) ~ '[ \t]*$', multiline=True)
+          and audit_failure_file_content is not search('(?ms)^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$.*^[ \t]*-f')
+        )})
+      }}
+  vars:
+    audit_failure_file_content: "{{ item.content | default('') | b64decode }}"
+  loop: "{{ audit_failure_files_content.results }}"
+
+- name: Remove incorrect or duplicate -f options from Audit target files
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    regexp: '^[ \t]*-f.*$'
+    state: absent
+  loop:
+    - "/etc/audit/audit.rules"
+    - "/etc/audit/rules.d/immutable.rules"
+  when: not audit_failure_mode_correct_files[item]
 
 - name: Add Audit -f option into /etc/audit/rules.d/immutable.rules and /etc/audit/audit.rules
   ansible.builtin.lineinfile:
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
+    firstmatch: true
     path: "{{ item }}"
     create: True
     mode: "0600"
@@ -28,3 +72,14 @@
   loop:
     - "/etc/audit/audit.rules"
     - "/etc/audit/rules.d/immutable.rules"
+  when: not audit_failure_mode_correct_files[item]
+
+- name: Ensure permissions on correctly configured Audit failure mode files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: file
+    mode: "0600"
+  loop:
+    - "/etc/audit/audit.rules"
+    - "/etc/audit/rules.d/immutable.rules"
+  when: audit_failure_mode_correct_files[item]
