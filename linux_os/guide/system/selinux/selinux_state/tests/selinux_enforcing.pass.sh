@@ -9,3 +9,7 @@ if grep -s '^[[:space:]]*SELINUX' $SELINUX_FILE; then
 else
 	echo 'SELINUX=enforcing' >> $SELINUX_FILE
 fi
+
+# The rule now also checks the runtime SELinux mode, so make the running mode
+# match the on-disk configuration.
+setenforce 1
