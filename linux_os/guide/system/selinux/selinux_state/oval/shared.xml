@@ -1,13 +1,37 @@
 <def-group>
-  <definition class="compliance" id="selinux_state" version="1">
-    {{{ oval_metadata("The SELinux state should be enforcing the local policy.", rule_title=rule_title) }}}
+  <definition class="compliance" id="selinux_state" version="2">
+    {{{ oval_metadata("The SELinux state should match the selected state both in the
+      on-disk configuration and at runtime.", rule_title=rule_title) }}}
     <criteria operator="AND">
-      <criterion comment="enforce is disabled" test_ref="test_etc_selinux_config" />
+      <criterion comment="SELINUX is set to the selected state in /etc/selinux/config"
+      test_ref="test_etc_selinux_config" />
+      <criteria operator="OR"
+      comment="the runtime SELinux mode is consistent with the configured state">
+        <criteria operator="AND">
+          <criterion comment="/etc/selinux/config requests enforcing"
+          test_ref="test_etc_selinux_config_enforcing" />
+          <criterion comment="runtime /sys/fs/selinux/enforce is 1 (Enforcing)"
+          test_ref="test_runtime_selinux_enforce_1" />
+        </criteria>
+        <criteria operator="AND">
+          <criterion comment="/etc/selinux/config requests permissive"
+          test_ref="test_etc_selinux_config_permissive" />
+          <criterion comment="runtime /sys/fs/selinux/enforce is 0 (Permissive)"
+          test_ref="test_runtime_selinux_enforce_0" />
+        </criteria>
+        <criteria operator="AND">
+          <criterion comment="/etc/selinux/config requests disabled"
+          test_ref="test_etc_selinux_config_disabled" />
+          <criterion comment="SELinux filesystem is not mounted (disabled at runtime)"
+          test_ref="test_runtime_selinuxfs_absent" />
+        </criteria>
+      </criteria>
     </criteria>
   </definition>
 
+  <!-- On-disk: SELINUX= in /etc/selinux/config must equal the selected state. -->
   <ind:textfilecontent54_test check="all" check_existence="all_exist"
-  comment="/selinux/enforce is 1" id="test_etc_selinux_config" version="1">
+  comment="SELINUX= in /etc/selinux/config matches var_selinux_state" id="test_etc_selinux_config" version="1">
     <ind:object object_ref="object_etc_selinux_config" />
     <ind:state state_ref="state_etc_selinux_config" />
   </ind:textfilecontent54_test>
@@ -21,6 +45,76 @@
   <ind:textfilecontent54_state id="state_etc_selinux_config" version="1">
     <ind:subexpression datatype="string" operation="equals" var_check="all" var_ref="var_selinux_state" />
   </ind:textfilecontent54_state>
+
+  <!-- Literal selectors that switch the runtime expectation based on what the config
+       requests. Because test_etc_selinux_config already ties the config value to
+       var_selinux_state, exactly one of these matches for a passing host, so the OR
+       above reduces to the runtime check for the selected state. This keeps the check
+       variable-aware (a profile that selects permissive or disabled is not false-failed)
+       without introducing a second external variable that would have to be kept in sync. -->
+  <ind:textfilecontent54_test check="all" check_existence="all_exist"
+  comment="SELINUX=enforcing in /etc/selinux/config" id="test_etc_selinux_config_enforcing" version="1">
+    <ind:object object_ref="object_etc_selinux_config" />
+    <ind:state state_ref="state_etc_selinux_config_enforcing" />
+  </ind:textfilecontent54_test>
+  <ind:textfilecontent54_state id="state_etc_selinux_config_enforcing" version="1">
+    <ind:subexpression datatype="string" operation="equals">enforcing</ind:subexpression>
+  </ind:textfilecontent54_state>
+
+  <ind:textfilecontent54_test check="all" check_existence="all_exist"
+  comment="SELINUX=permissive in /etc/selinux/config" id="test_etc_selinux_config_permissive" version="1">
+    <ind:object object_ref="object_etc_selinux_config" />
+    <ind:state state_ref="state_etc_selinux_config_permissive" />
+  </ind:textfilecontent54_test>
+  <ind:textfilecontent54_state id="state_etc_selinux_config_permissive" version="1">
+    <ind:subexpression datatype="string" operation="equals">permissive</ind:subexpression>
+  </ind:textfilecontent54_state>
+
+  <ind:textfilecontent54_test check="all" check_existence="all_exist"
+  comment="SELINUX=disabled in /etc/selinux/config" id="test_etc_selinux_config_disabled" version="1">
+    <ind:object object_ref="object_etc_selinux_config" />
+    <ind:state state_ref="state_etc_selinux_config_disabled" />
+  </ind:textfilecontent54_test>
+  <ind:textfilecontent54_state id="state_etc_selinux_config_disabled" version="1">
+    <ind:subexpression datatype="string" operation="equals">disabled</ind:subexpression>
+  </ind:textfilecontent54_state>
+
+  <!-- Runtime: /sys/fs/selinux/enforce holds 1 (enforcing) or 0 (permissive). When
+       SELinux is disabled at runtime the selinuxfs is not mounted and the file is
+       absent, so check_existence="all_exist" correctly fails the enforcing/permissive
+       runtime tests. -->
+  <ind:textfilecontent54_test check="all" check_existence="all_exist"
+  comment="runtime /sys/fs/selinux/enforce is 1" id="test_runtime_selinux_enforce_1" version="1">
+    <ind:object object_ref="object_runtime_selinux_enforce" />
+    <ind:state state_ref="state_runtime_selinux_enforce_1" />
+  </ind:textfilecontent54_test>
+  <ind:textfilecontent54_test check="all" check_existence="all_exist"
+  comment="runtime /sys/fs/selinux/enforce is 0" id="test_runtime_selinux_enforce_0" version="1">
+    <ind:object object_ref="object_runtime_selinux_enforce" />
+    <ind:state state_ref="state_runtime_selinux_enforce_0" />
+  </ind:textfilecontent54_test>
+  <ind:textfilecontent54_object id="object_runtime_selinux_enforce" version="1">
+    <ind:filepath>/sys/fs/selinux/enforce</ind:filepath>
+    <ind:pattern operation="pattern match">^([0-9]+)$</ind:pattern>
+    <ind:instance datatype="int">1</ind:instance>
+  </ind:textfilecontent54_object>
+  <ind:textfilecontent54_state id="state_runtime_selinux_enforce_1" version="1">
+    <ind:subexpression datatype="int" operation="equals">1</ind:subexpression>
+  </ind:textfilecontent54_state>
+  <ind:textfilecontent54_state id="state_runtime_selinux_enforce_0" version="1">
+    <ind:subexpression datatype="int" operation="equals">0</ind:subexpression>
+  </ind:textfilecontent54_state>
+
+  <!-- Runtime disabled: selinuxfs absent. Mirrors the idiom in
+       shared/applicability/oval/selinux_is_enabled.xml. -->
+  <unix:file_test check="all" check_existence="none_exist"
+  comment="/sys/fs/selinux is not mounted" id="test_runtime_selinuxfs_absent" version="1">
+    <unix:object object_ref="object_runtime_selinuxfs" />
+  </unix:file_test>
+  <unix:file_object comment="/sys/fs/selinux" id="object_runtime_selinuxfs" version="1">
+    <unix:path>/sys/fs/selinux</unix:path>
+    <unix:filename xsi:nil="true" />
+  </unix:file_object>
 
   <external_variable comment="external variable for selinux state"
   datatype="string" id="var_selinux_state" version="1" />
