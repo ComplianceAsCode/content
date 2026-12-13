@@ -1,21 +1,36 @@
-# platform = multi_platform_rhel
+# platform = multi_platform_rhel,multi_platform_ubuntu
 # reboot = false
 # strategy = configure
 # complexity = low
 # disruption = low
+{{%- if 'ubuntu' in product %}}
+{{%- set stream_driver = "gtls" %}}
+{{%- set omfwd_regex = '(?m)^\\s*action\\s*\\(\\s*(?i:type)\\s*=\\s*"omfwd"' %}}
+{{%- else %}}
+{{%- set stream_driver = "ossl" %}}
+{{%- set omfwd_regex = '^\\s*action\\s*\\(\\s*type\\s*=\\s*"omfwd".*' %}}
+{{%- endif %}}
 
 - name: "{{{ rule_title }}}: search for omfwd action directive in rsyslog include files"
   ansible.builtin.find:
     paths: "/etc/rsyslog.d/"
     pattern: "*.conf"
-    contains: '^\s*action\s*\(\s*type\s*=\s*"omfwd".*'
+    contains: '{{{ omfwd_regex }}}'
+{{%- if 'ubuntu' in product %}}
+    # The action may have a line break before type
+    read_whole_file: true
+{{%- endif %}}
   register: rsyslog_includes_with_directive
 
 - name: "{{{ rule_title }}}: search for omfwd action directive in rsyslog main config file"
   ansible.builtin.find:
     paths: "/etc"
     pattern: "rsyslog.conf"
-    contains: '^\s*action\s*\(\s*type\s*=\s*"omfwd".*'
+    contains: '{{{ omfwd_regex }}}'
+{{%- if 'ubuntu' in product %}}
+    # The action may have a line break before type
+    read_whole_file: true
+{{%- endif %}}
   register: rsyslog_main_file_with_directive
 
 - name: "{{{ rule_title }}}: assemble list of files with existing omfwd directives"
@@ -29,12 +44,12 @@
       ansible.builtin.replace:
         path: "{{ item }}"
         regexp: '(?i)^(\s*action\s*\(\s*type\s*=\s*"omfwd"[\s\S]*)(streamdriver\s*=\s*"\S*")([\s\S]*\))$'
-        replace: '\1streamdriver="ossl"\3'
+        replace: '\1streamdriver="{{{ stream_driver }}}"\3'
       loop: "{{ rsyslog_files }}"
 
     - name: "{{{ rule_title }}}: add StreamDriver if missing from omfwd action"
       ansible.builtin.replace:
         path: "{{ item }}"
         regexp: '(?i)^(\s*action\s*\(\s*type\s*=\s*"omfwd"(?:(?!streamdriver\s*=\s*"\S*")[\s\S])*?)(\)\s*)$'
-        replace: '\1  streamdriver="ossl"\n\2'
+        replace: '\1  streamdriver="{{{ stream_driver }}}"\n\2'
       loop: "{{ rsyslog_files }}"

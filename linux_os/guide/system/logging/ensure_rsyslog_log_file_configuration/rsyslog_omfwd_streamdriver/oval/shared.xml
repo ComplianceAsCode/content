@@ -2,18 +2,22 @@
     <definition class="compliance" id="{{{ rule_id }}}" version="1">
         {{{ oval_metadata("Rsyslog omfwd action must use an explicit TLS stream driver.", rule_title=rule_title) }}}
         <criteria operator="OR">
+{{%- if 'ubuntu' not in product %}}
             <criterion comment="No omfwd action blocks are configured"
                         test_ref="test_{{{ rule_id }}}_no_omfwd" />
+{{%- endif %}}
             <criterion comment="All omfwd action blocks define StreamDriver as gtls or ossl"
                         test_ref="test_{{{ rule_id }}}_streamdriver" />
         </criteria>
     </definition>
+{{%- if 'ubuntu' not in product %}}
 
     <ind:textfilecontent54_test id="test_{{{ rule_id }}}_no_omfwd"
         comment="Verify no omfwd action blocks exist"
         check_existence="none_exist" check="all" version="1">
         <ind:object object_ref="obj_{{{ rule_id }}}_omfwd" />
     </ind:textfilecontent54_test>
+{{%- endif %}}
 
     <ind:textfilecontent54_test id="test_{{{ rule_id }}}_streamdriver"
         comment="Verify all omfwd action blocks have StreamDriver set to gtls or ossl"
@@ -25,7 +29,13 @@
     <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_omfwd" version="1">
         <ind:behaviors singleline="true" />
         <ind:filepath operation="pattern match">^/etc/rsyslog\.(conf|d/.+\.conf)$</ind:filepath>
+{{%- if 'ubuntu' in product %}}
+        <!-- CIS Ubuntu 26.04 6.1.2.9 fails a system that forwards nothing, so Ubuntu has no
+             "no omfwd" branch. Spaces or a line break may come before type, as the fixes allow. -->
+        <ind:pattern operation="pattern match">^\s*action\s*\(\s*(?i)type(?-i)\s*=\s*"omfwd"(.+?)\)</ind:pattern>
+{{%- else %}}
         <ind:pattern operation="pattern match">^\s*action\((?i)type(?-i)="omfwd"(.+?)\)</ind:pattern>
+{{%- endif %}}
         <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
     </ind:textfilecontent54_object>
 

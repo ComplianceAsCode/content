@@ -1,4 +1,5 @@
 #!/bin/bash
+# packages = rsyslog
 
 {{{ setup_rsyslog_remote_tls() }}}
 
