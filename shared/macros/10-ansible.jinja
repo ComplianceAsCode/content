@@ -1187,6 +1187,10 @@ The following macro remediates Audit syscall rule in :code:`/etc/audit/audit.rul
     {{%- else %}}
     cmd: pam-auth-update --enable {{{ profile_name }}}
     {{%- endif %}}
+  environment:
+    # As the Bash remediation does: with locally modified /etc/pam.d/common-* files,
+    # pam-auth-update would otherwise ask through debconf and block the play.
+    DEBIAN_FRONTEND: noninteractive
   changed_when: true
 {{%- endmacro %}}
 
