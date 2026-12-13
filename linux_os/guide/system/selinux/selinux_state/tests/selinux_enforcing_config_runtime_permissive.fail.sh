@@ -16,4 +16,9 @@ else
 	echo 'SELINUX=enforcing' >> $SELINUX_FILE
 fi
 
-setenforce 0
+# setenforce only exists and takes effect where SELinux is enabled at runtime;
+# where it is not (containers without SELinux, non-SELinux distributions) this
+# rule is not applicable, so do not let a missing setenforce abort the setup.
+if command -v setenforce >/dev/null 2>&1; then
+	setenforce 0 2>/dev/null || true
+fi
