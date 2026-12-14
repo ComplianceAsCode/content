@@ -2,6 +2,10 @@
 
 {{{ bash_instantiate_variables("var_postfix_inet_interfaces") }}}
 
-{{{ set_config_file(path="/etc/postfix/main.cf", parameter="inet_interfaces", value="$var_postfix_inet_interfaces", create=true, insensitive=true, separator="=", separator_regex="\s\+=\s\+", prefix_regex="^\s*", rule_id=rule_id) }}}
-
-systemctl restart postfix
+if [ -f /etc/postfix/main.cf ]; then
+    # postconf replaces the whole setting, including its continuation lines
+    postconf -e "inet_interfaces = $var_postfix_inet_interfaces"
+    if systemctl is-active --quiet postfix; then
+        systemctl restart postfix
+    fi
+fi

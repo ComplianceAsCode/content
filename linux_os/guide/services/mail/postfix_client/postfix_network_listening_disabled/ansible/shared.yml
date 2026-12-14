@@ -4,4 +4,42 @@
 # complexity = low
 # disruption = low
 {{{ ansible_instantiate_variables("var_postfix_inet_interfaces") }}}
-{{{ ansible_only_lineinfile(msg='Make changes to Postfix configuration file', path='/etc/postfix/main.cf', line_regex='^inet_interfaces\s*=\s*.*$', new_line='inet_interfaces = {{ var_postfix_inet_interfaces }}', create='no', block=True, rule_title=rule_title) }}}
+
+- name: "{{{ rule_title }}} - Check whether /etc/postfix/main.cf exists"
+  ansible.builtin.stat:
+    path: /etc/postfix/main.cf
+  register: postfix_main_cf
+
+- name: "{{{ rule_title }}} - Configure inet_interfaces in /etc/postfix/main.cf"
+  when: postfix_main_cf.stat.exists
+  block:
+    - name: "{{{ rule_title }}} - Set inet_interfaces and drop its continuation lines"
+      ansible.builtin.replace:
+        path: /etc/postfix/main.cf
+        # A following line that starts with whitespace continues the setting, also after empty
+        # or comment lines
+        regexp: '^inet_interfaces[ \t]*=.*(?:(?:\n[ \t]*(?:#.*)?)*\n[ \t]+[^\s#].*)*$'
+        replace: 'inet_interfaces = {{ var_postfix_inet_interfaces }}'
+      register: postfix_inet_interfaces_set
+
+    - name: "{{{ rule_title }}} - Add inet_interfaces if it is missing"
+      ansible.builtin.lineinfile:
+        path: /etc/postfix/main.cf
+        regexp: '^inet_interfaces[ \t]*='
+        line: 'inet_interfaces = {{ var_postfix_inet_interfaces }}'
+      register: postfix_inet_interfaces_added
+
+    - name: "{{{ rule_title }}} - Check whether postfix is running"
+      ansible.builtin.command:
+        cmd: systemctl is-active postfix
+      register: postfix_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: postfix_inet_interfaces_set is changed or postfix_inet_interfaces_added is changed
+
+    - name: "{{{ rule_title }}} - Restart postfix so it stops listening on the old addresses"
+      ansible.builtin.service:
+        name: postfix
+        state: restarted
+      when: postfix_active.stdout | default('') == "active"
