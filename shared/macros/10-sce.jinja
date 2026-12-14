@@ -77,16 +77,16 @@ exit "${XCCDF_RESULT_PASS}"
 {{% endmacro %}}
 
 {{% macro sce_apt_acquire_option(option, enabled) -%}}
-setting=$(
-    {{{ bash_apt_explicit_acquire_value(option) | indent(4) }}}
-) || exit "$XCCDF_RESULT_ERROR"
+{{%- set expected = "true" if enabled else "false" %}}
+{{{ bash_apt_acquire_views(option) }}}
 
-{{%- set values = "1|true|yes|with|on|enable" if enabled else "0|false|no|without|off|disable" %}}
-shopt -s nocasematch
-if [[ "$setting" =~ ^value=\'({{{ values }}})\'$ ]]; then
+views=$(apt_acquire_views) || exit "$XCCDF_RESULT_ERROR"
+wrong=$(awk '$2 != "yes" || $3 != "{{{ expected }}}" {print $1}' <<< "$views")
+if [[ -z "$wrong" ]]; then
     exit "$XCCDF_RESULT_PASS"
 fi
 
-echo 'Acquire::{{{ option }}} is not explicitly configured with {{% if enabled %}}an enabled{{% else %}}a disabled{{% endif %}} value.'
+wrong=${wrong/ssg-apt-check/all programs}
+echo "Acquire::{{{ option }}} is not explicitly set to {{% if enabled %}}an enabled{{% else %}}a disabled{{% endif %}} value for: ${wrong//$'\n'/, }"
 exit "$XCCDF_RESULT_FAIL"
 {{%- endmacro %}}

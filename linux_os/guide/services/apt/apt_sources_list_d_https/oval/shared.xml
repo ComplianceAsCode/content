@@ -39,7 +39,8 @@
     <ind:text operation="pattern match">{{{ apt_deb822_disabled_pattern() }}}</ind:text>
   </ind:textfilecontent54_state>
   <ind:textfilecontent54_state id="state_{{{ rule_id }}}_http_uri" version="1">
-    <!-- Skip complete URIs lines only when the field continues on the next line. -->
-    <ind:text operation="pattern match">(?m)^(?i:URIs)[^\S\r\n]*:(?:[^\r\n]*\r?\n(?:#[^\r\n]*\r?\n)*(?=[ \t]))*(?:[^\r\n]*[ \t])?http://</ind:text>
+    <!-- APT uses the last URIs field of a stanza. Skip complete URIs lines only when the
+         field continues on the next line. -->
+    <ind:text operation="pattern match">(?m)^(?i:URIs)[^\S\r\n]*:(?![\s\S]*^(?i:URIs)[^\S\r\n]*:)(?:[^\r\n]*\r?\n(?:#[^\r\n]*\r?\n)*(?=[ \t]))*(?:[^\r\n]*[ \t])?http://</ind:text>
   </ind:textfilecontent54_state>
 </def-group>

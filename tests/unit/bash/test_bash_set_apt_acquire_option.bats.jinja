@@ -74,13 +74,36 @@ EOF
     cmp expected "apt/site's main.conf"
 }
 
-@test "APT remediation reports an ineffective override without appending it again" {
-    echo 'Binary::apt-config::Acquire::Check-Date false;' > apt/apt.conf
-    run fix_check_date
-    [[ $status -ne 0 ]]
-    [[ $output == *"APT did not apply Acquire::Check-Date"* ]]
-    cp apt/apt.conf expected
-    run fix_check_date
-    [[ $status -ne 0 ]]
-    cmp expected apt/apt.conf
+@test "APT remediation fixes settings for single programs" {
+    echo 'Acquire::Check-Date "false";' > apt/apt.conf.d/50-system
+    printf 'Binary::apt-config::Acquire::Check-Date "true";\nBinary::apt::Acquire::Check-Date off;\n' > apt/apt.conf
+    printf 'Binary { apt-get { Acquire::Check-Date "no"; }; };\n' > included.conf
+    printf '#include "%s/included.conf";\n' "$fixture" >> apt/apt.conf
+    cp included.conf included_before
+
+    fix_check_date
+    for program in apt-config apt-get apt ssg-other; do
+        [[ $(exec -a "$program" apt-config shell value 'Acquire::Check-Date/b') == "value='true'" ]]
+    done
+    grep -qx 'Binary::apt::Acquire::Check-Date "true";' apt/apt.conf
+    [[ $(tail -n 1 apt/apt.conf) == 'Binary::apt-get::Acquire::Check-Date "true";' ]]
+    cmp included_before included.conf
+
+    cp apt/apt.conf main_after
+    fix_check_date
+    cmp main_after apt/apt.conf
+}
+
+@test "APT remediation leaves a parts directory named only in the main file alone" {
+    mkdir apt/unread.d
+    echo 'Acquire::Check-Date "false";' > apt/unread.d/50-unread
+    cp apt/unread.d/50-unread unread_before
+    echo 'Dir::Etc::parts "unread.d";' > apt/apt.conf
+    echo 'Acquire::Check-Date "false";' > apt/apt.conf.d/50-real
+
+    fix_check_date
+    [[ $(apt-config shell value 'Acquire::Check-Date') == "value='true'" ]]
+    [[ $(cat apt/apt.conf.d/50-real) == 'Acquire::Check-Date "true";' ]]
+    cmp unread_before apt/unread.d/50-unread
+    [[ ! -e apt/unread.d/99-cis-repository-security ]]
 }

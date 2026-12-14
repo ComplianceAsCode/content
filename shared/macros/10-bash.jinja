@@ -3152,27 +3152,55 @@ apt_filter_file() (
 )
 {{%- endmacro %}}
 
-{{# APT reads APT_CONFIG before the system configuration. Clear the built-in
-   default so only an explicit assignment can satisfy the check. #}}
-{{% macro bash_apt_explicit_acquire_value(option) -%}}
-seed=$(mktemp) || exit 1
-trap 'rm -f -- "$seed"' EXIT
-printf '#clear Acquire::{{{ option }}};\n' > "$seed" || exit 1
-if [[ -f ${APT_CONFIG:-} ]]; then
-    cat -- "$APT_CONFIG" >> "$seed" || exit 1
-fi
-APT_CONFIG="$seed" apt-config shell value 'Acquire::{{{ option }}}'
+{{# Print how APT sees Acquire::<option> without its built-in default, one line per
+   view: "<program> <explicit> <value>". APT applies Binary::<program>:: settings only to that
+   program. The first line uses a program name without such a scope and shows the
+   system-wide value. Each further line is a program with its own setting. <explicit> is yes
+   when the configuration sets the option, and <value> is APT's boolean reading of it. #}}
+{{% macro bash_apt_acquire_views(option) -%}}
+apt_acquire_views() (
+    local seed programs program view raw value
+    seed=$(mktemp) || exit 1
+    trap 'rm -f -- "$seed"' EXIT
+    printf '#clear Acquire::{{{ option }}};\n' > "$seed" || exit 1
+    if [[ -f ${APT_CONFIG:-} ]]; then
+        cat -- "$APT_CONFIG" >> "$seed" || exit 1
+    fi
+    export APT_CONFIG="$seed"
+    programs=$(exec -a ssg-apt-check apt-config dump) || exit 1
+    programs=$(sed -n 's/^Binary::\([^:"]*\)::Acquire::{{{ option }}} .*/\1/Ip' <<< "$programs" | sort -fu)
+    for program in ssg-apt-check $programs; do
+        raw=''
+        value=''
+        view=$(exec -a "$program" apt-config shell raw 'Acquire::{{{ option }}}' value 'Acquire::{{{ option }}}/b') || exit 1
+        eval "$view"
+        printf '%s %s %s\n' "$program" "$([[ -n $raw ]] && echo yes || echo no)" "${value:-unset}"
+    done
+)
 {{%- endmacro %}}
 
 {{# Update scalar assignments to one Acquire option, including assignments in
-   braced scopes. Keep sibling statements, comments and list entries intact. #}}
+   braced scopes and Binary::<program>:: scopes. Keep sibling statements, comments and list
+   entries intact. #}}
 {{% macro bash_set_apt_acquire_option(option, value) -%}}
+{{%- set expected = "true" if value | lower in ["1", "true", "yes", "with", "on", "enable"] else "false" %}}
 {{{ bash_apt_filter_file() }}}
+{{{ bash_apt_acquire_views(option) }}}
 
 apt_main=''
 apt_parts=''
-# apt-config shell quotes both paths for the shell, including embedded quotes.
-apt_paths=$(apt-config shell apt_main Dir::Etc::main/f apt_parts Dir::Etc::parts/d) || exit 1
+# apt-config shell quotes the paths for the shell, including embedded quotes.
+apt_paths=$(apt-config shell apt_main Dir::Etc::main/f) || exit 1
+eval "$apt_paths"
+# APT reads the parts directory before the main file, so a Dir::Etc::parts in the main file
+# doesn't change which fragments it reads. Skip the main file to find that directory.
+apt_seed=$(mktemp) || exit 1
+if [[ -f ${APT_CONFIG:-} ]]; then
+    cat -- "$APT_CONFIG" > "$apt_seed" || exit 1
+fi
+printf '\nDir::Etc::main "/dev/null";\n' >> "$apt_seed" || exit 1
+apt_paths=$(APT_CONFIG="$apt_seed" apt-config shell apt_parts Dir::Etc::parts/d) || exit 1
+rm -f -- "$apt_seed"
 eval "$apt_paths"
 
 files=("$apt_main")
@@ -3188,6 +3216,7 @@ for file in "${files[@]}"; do
     apt_filter_file "$file" perl -0777 -spe '
         my @scope;
         my ($key, $found);
+        my $option = lc("Acquire::{{{ option }}}");
         # Skip comments and directives. Treat quoted strings as single tokens
         # so braces, semicolons and comment markers in values have no effect.
         s{
@@ -3205,7 +3234,7 @@ for file in "${files[@]}"; do
                 undef $key;
             } elsif (!defined $key) {
                 ($key = $token) =~ s/\A"(.*)"\z/$1/s;
-            } elsif (lc(join("::", @scope, $key)) eq lc("Acquire::{{{ option }}}")) {
+            } elsif (lc(join("::", @scope, $key)) =~ /\A(?:binary::[^:]+::)?\Q$option\E\z/) {
                 $token = qq("{{{ value }}}");
                 $found = 1;
             }
@@ -3218,26 +3247,39 @@ for file in "${files[@]}"; do
     ' -- -file="$file" -managed="$managed" || exit 1
 done
 
-# A later #clear or #include can supersede the managed fragment. Check the
-# explicit value and, if needed, put the final assignment in APT's main file.
-apt_explicit_value() (
-    {{{ bash_apt_explicit_acquire_value(option) | indent(4) }}}
-)
-expected="value='{{{ value }}}'"
-setting=$(apt_explicit_value) || exit 1
-if [[ "$setting" != "$expected" ]]; then
+# A later #clear or #include can supersede the managed fragment, and a program's own setting
+# can come from a file outside the main file and the parts directory. Check every view and,
+# if needed, put the final assignments in APT's main file.
+apt_wrong_views() {
+    local views
+    views=$(apt_acquire_views) || return 1
+    awk '$2 != "yes" || $3 != "{{{ expected }}}" {print $1}' <<< "$views"
+}
+wrong=$(apt_wrong_views) || exit 1
+if [[ -n "$wrong" ]]; then
     [[ -e "$apt_main" ]] || touch -- "$apt_main" || exit 1
     [[ -f "$apt_main" ]] || { printf 'Cannot update APT main file %s\n' "$apt_main" >&2; exit 1; }
+    settings=()
+    for program in $wrong; do
+        if [[ $program == ssg-apt-check ]]; then
+            settings+=('Acquire::{{{ option }}} "{{{ value }}}";')
+        else
+            settings+=("Binary::$program::Acquire::{{{ option }}} \"{{{ value }}}\";")
+        fi
+    done
+    # Move each setting to the end of the file, without adding it twice
+    APT_SETTINGS=$(printf '%s\n' "${settings[@]}")
+    export APT_SETTINGS
     apt_filter_file "$apt_main" perl -0777 -pe '
-        my $setting = qq(Acquire::{{{ option }}} "{{{ value }}}";);
-        unless (/(?:\A|\n)\Q$setting\E\n?\z/) {
+        for my $setting (split /\n/, $ENV{APT_SETTINGS}) {
+            s/^\Q$setting\E\n//mg;
             $_ .= "\n" if length && !/\n\z/;
             $_ .= "$setting\n";
         }
     ' || exit 1
-    setting=$(apt_explicit_value) || exit 1
-    if [[ "$setting" != "$expected" ]]; then
-        printf 'APT did not apply Acquire::{{{ option }}} from %s\n' "$apt_main" >&2
+    wrong=$(apt_wrong_views) || exit 1
+    if [[ -n "$wrong" ]]; then
+        printf 'APT did not apply Acquire::{{{ option }}} from %s for: %s\n' "$apt_main" "${wrong//$'\n'/ }" >&2
         exit 1
     fi
 fi
