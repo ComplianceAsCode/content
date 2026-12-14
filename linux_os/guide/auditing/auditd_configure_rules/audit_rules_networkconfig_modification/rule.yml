@@ -13,7 +13,7 @@ description: |-
     -w /etc/issue -p wa -k audit_rules_networkconfig_modification
     -w /etc/issue.net -p wa -k audit_rules_networkconfig_modification
     -w /etc/hosts -p wa -k audit_rules_networkconfig_modification
-    {{% if product in ['ubuntu2404'] %}}
+    {{% if product in ['ubuntu2404', 'ubuntu2604'] %}}
     -w /etc/netplan/ -p wa -k audit_rules_networkconfig_modification
     {{% endif %}}
     {{% if 'ubuntu' in product or 'debian' in product -%}}
@@ -75,7 +75,7 @@ ocil_clause: 'the system is not configured to audit changes of the network confi
 ocil: |-
     To determine if the system is configured to audit changes to its network configuration,
     run the following command:
-    {{% if product in ['ubuntu2404'] -%}}
+    {{% if product in ['ubuntu2404', 'ubuntu2604'] -%}}
     <pre>auditctl -l | grep -E '(/etc/issue|/etc/issue.net|/etc/hosts|/etc/networks|/etc/network/|/etc/netplan/)'</pre>
     {{% elif 'ubuntu' in product or 'debian' in product -%}}
     <pre>auditctl -l | grep -E '(/etc/issue|/etc/issue.net|/etc/hosts|/etc/networks|/etc/network/)'</pre>
