@@ -1,18 +1,23 @@
-# platform = Red Hat Virtualization 4,multi_platform_fedora,multi_platform_rhel,multi_platform_ol,multi_platform_sle,multi_platform_slmicro,multi_platform_almalinux
+# platform = Red Hat Virtualization 4,multi_platform_almalinux,multi_platform_fedora,multi_platform_ol,multi_platform_rhel,multi_platform_sle,multi_platform_slmicro,multi_platform_ubuntu
 # reboot = false
 # strategy = restrict
 # complexity = medium
 # disruption = medium
-- name: "Read list of system executables without root ownership"
-  {{% if "ubuntu" in product -%}}
-  ansible.builtin.command: "find /bin/ /usr/bin/ /usr/local/bin/ /sbin/ /usr/sbin/ /usr/local/sbin/ \\! -user {{{ uid_min }}}"
-  {{% else -%}}
-  ansible.builtin.command: "find /bin/ /usr/bin/ /usr/local/bin/ /sbin/ /usr/sbin/ /usr/local/sbin/ /usr/libexec \\! -user root"
-  {{% endif -%}}
+{{%- if "ubuntu" in product %}}
+{{%- set find_arguments = "! -uid -" ~ uid_min %}}
+{{%- set ownership_label = "System-Account" %}}
+{{%- else %}}
+{{%- set find_arguments = "/usr/libexec ! -user root" %}}
+{{%- set ownership_label = "Root" %}}
+{{%- endif %}}
+
+- name: "{{{ rule_title }}} - Read List of System Executables Without {{{ ownership_label }}} Ownership"
+  ansible.builtin.command:
+    cmd: find /bin/ /usr/bin/ /usr/local/bin/ /sbin/ /usr/sbin/ /usr/local/sbin/ {{{ find_arguments }}}
   register: no_root_system_executables
-  changed_when: False
-  failed_when: False
-  check_mode: no
+  changed_when: false
+  failed_when: false
+  check_mode: false
 
 - name: "Set ownership to root of system executables"
   ansible.builtin.file:
