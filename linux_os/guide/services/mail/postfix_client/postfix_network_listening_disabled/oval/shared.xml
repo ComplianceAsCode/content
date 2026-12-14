@@ -16,8 +16,11 @@
 
   <ind:textfilecontent54_object id="obj_postfix_network_listening_disabled" comment="inet_interfaces in /etc/postfix/main.cf should be set correctly" version="1">
     <ind:filepath>/etc/postfix/main.cf</ind:filepath>
-    <ind:pattern operation="pattern match">^[\s]*inet_interfaces[\s]*=[\s]*(.*)[\s]*$</ind:pattern>
-    <ind:instance datatype="int">1</ind:instance>
+    <!-- Postfix reads a following line that starts with whitespace, also after empty or
+         comment lines, as part of the setting, so such a line hides the setting from the
+         object. Postfix uses the last setting, so every one must have the value. -->
+    <ind:pattern operation="pattern match">^[\s]*inet_interfaces[\s]*=[\s]*(.*)[\s]*$(?!\n(?:[ \t]*(?:#.*)?\n)*[ \t]+[^\s#])</ind:pattern>
+    <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
   </ind:textfilecontent54_object>
 
   <ind:textfilecontent54_state id="state_postfix_network_listening_disabled" version="1">
