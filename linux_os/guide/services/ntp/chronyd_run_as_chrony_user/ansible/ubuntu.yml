@@ -12,7 +12,7 @@
 - name: "{{{ rule_title }}} - Set every user directive to _chrony"
   ansible.builtin.replace:
     path: "{{{ chrony_conf_path }}}"
-    regexp: '^\s*user(?:\s.*)?$'
+    regexp: '^[ \t]*user(?:[ \t].*)?$'
     replace: 'user _chrony'
   when: chrony_conf_stat.stat.exists
 
