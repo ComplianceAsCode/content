@@ -1,0 +1,11 @@
+#!/bin/bash
+# packages = rsyslog
+# platform = multi_platform_ubuntu
+
+# The fix adds gtls to the second action and leaves ossl on the first
+{{{ setup_rsyslog_remote_tls() }}}
+
+cat >> $RSYSLOG_D_CONF <<EOF
+action(type="omfwd" protocol="tcp" Target="remote1.system.com" port="6514" StreamDriver="ossl" StreamDriverMode="1" StreamDriverAuthMode="anon")
+action(type="omfwd" protocol="tcp" Target="remote2.system.com" port="6514" StreamDriverMode="1" StreamDriverAuthMode="anon")
+EOF

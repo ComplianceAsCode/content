@@ -31,8 +31,9 @@
         <ind:filepath operation="pattern match">^/etc/rsyslog\.(conf|d/.+\.conf)$</ind:filepath>
 {{%- if 'ubuntu' in product %}}
         <!-- CIS Ubuntu 26.04 6.1.2.9 fails a system that forwards nothing, so Ubuntu has no
-             "no omfwd" branch. Spaces or a line break may come before type, as the fixes allow. -->
-        <ind:pattern operation="pattern match">^\s*action\s*\(\s*(?i)type(?-i)\s*=\s*"omfwd"(.+?)\)</ind:pattern>
+             "no omfwd" branch. A selector such as *.* may come before action, and spaces or a
+             line break before type, as the fixes allow. -->
+        <ind:pattern operation="pattern match">^[^#\n]*?\baction\s*\(\s*(?i)type(?-i)\s*=\s*"omfwd"(.+?)\)</ind:pattern>
 {{%- else %}}
         <ind:pattern operation="pattern match">^\s*action\((?i)type(?-i)="omfwd"(.+?)\)</ind:pattern>
 {{%- endif %}}
