@@ -780,6 +780,10 @@ controls:
       rules:
           - xwayland_disabled
       status: automated
+      notes: |-
+          GDM 50 in Ubuntu 26.04 no longer reads WaylandEnable, so the rule
+          confirms only the setting the benchmark's audit checks. X11
+          applications still start through Xwayland.
     - id: 2.1.1
       title: Ensure autofs services are not in use (Automated)
       levels:
