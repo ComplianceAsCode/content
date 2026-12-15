@@ -107,3 +107,18 @@ EOF
     cmp unread_before apt/unread.d/50-unread
     [[ ! -e apt/unread.d/99-cis-repository-security ]]
 }
+
+@test "APT remediation leaves a parts directory named only in a fragment alone" {
+    mkdir apt/unread.d
+    echo 'Acquire::Check-Date "false";' > apt/unread.d/50-unread
+    cp apt/unread.d/50-unread unread_before
+    echo 'Dir::Etc::parts "unread.d";' > apt/apt.conf.d/10-parts
+    echo 'Acquire::Check-Date "false";' > apt/apt.conf.d/50-real
+
+    fix_check_date
+    [[ $(apt-config shell value 'Acquire::Check-Date') == "value='true'" ]]
+    [[ $(cat apt/apt.conf.d/50-real) == 'Acquire::Check-Date "true";' ]]
+    [[ -f apt/apt.conf.d/99-cis-repository-security ]]
+    cmp unread_before apt/unread.d/50-unread
+    [[ ! -e apt/unread.d/99-cis-repository-security ]]
+}

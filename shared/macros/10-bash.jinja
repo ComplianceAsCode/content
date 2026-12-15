@@ -3192,14 +3192,17 @@ apt_parts=''
 # apt-config shell quotes the paths for the shell, including embedded quotes.
 apt_paths=$(apt-config shell apt_main Dir::Etc::main/f) || exit 1
 eval "$apt_paths"
-# APT reads the parts directory before the main file, so a Dir::Etc::parts in the main file
-# doesn't change which fragments it reads. Skip the main file to find that directory.
+# APT picks the parts directory from its defaults and the APT_CONFIG file before it reads
+# any fragment or the main file, so a Dir::Etc::parts set in those doesn't change which
+# fragments it reads. The seed stops apt-config from reading them, -o restores the default
+# directory and -c reads the APT_CONFIG file.
 apt_seed=$(mktemp) || exit 1
+printf 'Dir::Etc::parts "/dev/null";\nDir::Etc::main "/dev/null";\n' > "$apt_seed" || exit 1
+apt_args=(-o Dir::Etc::parts=apt.conf.d)
 if [[ -f ${APT_CONFIG:-} ]]; then
-    cat -- "$APT_CONFIG" > "$apt_seed" || exit 1
+    apt_args+=(-c "$APT_CONFIG")
 fi
-printf '\nDir::Etc::main "/dev/null";\n' >> "$apt_seed" || exit 1
-apt_paths=$(APT_CONFIG="$apt_seed" apt-config shell apt_parts Dir::Etc::parts/d) || exit 1
+apt_paths=$(APT_CONFIG="$apt_seed" apt-config "${apt_args[@]}" shell apt_parts Dir::Etc::parts/d) || exit 1
 rm -f -- "$apt_seed"
 eval "$apt_paths"
 
