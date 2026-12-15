@@ -1,5 +1,5 @@
 # Optional, opt-in prerequisite for auto-remediating the administrative
-# persona (apr) upgrade-admin roles (upgrade-admin-core ClusterRole and
+# persona upgrade-admin roles (upgrade-admin-core ClusterRole and
 # upgrade-admin-gatekeeper Role).
 #
 # Kubernetes RBAC escalation prevention: a principal may create/update a
@@ -12,7 +12,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: compliance-operator-remediate-apr-upgrade-admin
+  name: compliance-operator-remediate-upgrade-admin
 rules:
   # (A) Role management: lets the operator create/overwrite the upgrade-admin roles.
   # Cluster-wide grant also covers the namespaced gatekeeper Role in
@@ -30,7 +30,7 @@ rules:
     resources: ["clusteroperators", "clusteroperators/status"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["machineconfiguration.openshift.io"]
-    resources: ["machineconfigpools", "machineconfigs"]
+    resources: ["machineconfigpools"]
     verbs: ["get", "list", "watch"]
   - apiGroups: [""]
     resources: ["nodes"]
@@ -51,7 +51,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: compliance-operator-remediate-apr-upgrade-admin
+  name: compliance-operator-remediate-upgrade-admin
 subjects:
   - kind: ServiceAccount
     name: compliance-operator
@@ -59,4 +59,4 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: compliance-operator-remediate-apr-upgrade-admin
+  name: compliance-operator-remediate-upgrade-admin

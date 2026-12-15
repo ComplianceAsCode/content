@@ -13,7 +13,7 @@ these rules. If you only scan, or apply remediations manually, do not apply it.
 
 ## Apply
 ```
-oc apply -f docs/apr_upgrade_admin_rbac/compliance-operator-remediate-apr-upgrade-admin.yaml
+oc apply -f docs/upgrade_admin_rbac/compliance-operator-remediate-upgrade-admin.yaml
 ```
 
 ## Verify
@@ -25,7 +25,7 @@ oc auth can-i escalate clusterroles --as=system:serviceaccount:openshift-complia
 
 ## Remove afterward
 ```
-oc delete -f docs/apr_upgrade_admin_rbac/compliance-operator-remediate-apr-upgrade-admin.yaml
+oc delete -f docs/upgrade_admin_rbac/compliance-operator-remediate-upgrade-admin.yaml
 ```
 
 ## Rationale

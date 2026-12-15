@@ -5,7 +5,7 @@ kind: ClusterRole
 metadata:
   name: upgrade-admin-core
   annotations:
-    kubernetes.io/description: "Out-of-the-box role for upgrade administration (cluster-scoped permissions)."
+    kubernetes.io/description: "Canonical role for upgrade administration (cluster-scoped permissions)."
     rbac.authorization.kubernetes.io/autoupdate: "false"
 rules:
   - apiGroups:
@@ -31,7 +31,6 @@ rules:
       - "machineconfiguration.openshift.io"
     resources:
       - machineconfigpools
-      - machineconfigs
     verbs:
       - get
       - list

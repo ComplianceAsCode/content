@@ -17,28 +17,44 @@ cat << EOF > /kubernetes-api-resources/apis/rbac.authorization.k8s.io/v1/cluster
     "rules": [
         {
             "apiGroups": [
-                "updateservice.operator.openshift.io"
+                "config.openshift.io"
             ],
             "resources": [
-                "updateservices"
+                "clusterversions"
             ],
             "verbs": [
-                "watch",
+                "get",
                 "list",
-                "get"
+                "watch",
+                "patch",
+                "update"
             ]
         },
         {
             "apiGroups": [
-                ""
+                "config.openshift.io"
             ],
             "resources": [
-                "events"
+                "clusteroperators",
+                "clusteroperators/status"
             ],
             "verbs": [
-                "watch",
+                "get",
                 "list",
-                "get"
+                "watch"
+            ]
+        },
+        {
+            "apiGroups": [
+                "machineconfiguration.openshift.io"
+            ],
+            "resources": [
+                "machineconfigpools"
+            ],
+            "verbs": [
+                "get",
+                "list",
+                "watch"
             ]
         },
         {
@@ -49,59 +65,29 @@ cat << EOF > /kubernetes-api-resources/apis/rbac.authorization.k8s.io/v1/cluster
                 "nodes"
             ],
             "verbs": [
-                "watch",
+                "get",
                 "list",
-                "get"
+                "watch"
             ]
         },
         {
             "apiGroups": [
-                "machineconfiguration.openshift.io"
+                ""
             ],
             "resources": [
-                "machineconfigs",
-                "machineconfigpools"
+                "events"
             ],
             "verbs": [
-                "watch",
+                "get",
                 "list",
-                "get"
-            ]
-        },
-        {
-            "apiGroups": [
-                "config.openshift.io"
-            ],
-            "resources": [
-                "clusteroperators/status",
-                "clusteroperators"
-            ],
-            "verbs": [
-                "watch",
-                "list",
-                "get"
-            ]
-        },
-        {
-            "apiGroups": [
-                "config.openshift.io"
-            ],
-            "resources": [
-                "clusterversions"
-            ],
-            "verbs": [
-                "update",
-                "patch",
-                "watch",
-                "list",
-                "get"
+                "watch"
             ]
         }
     ]
 }
 EOF
 
-jq_filter='[ . as $o | ([ $o.rules[] | {a:((.apiGroups//[])|sort), r:((.resources//[])|sort), v:((.verbs//[])|sort), n:((.resourceNames//[])|sort)} ]|sort) as $actual | ([ ([{"apiGroups":["config.openshift.io"],"resources":["clusterversions"],"verbs":["get","list","watch","patch","update"]},{"apiGroups":["config.openshift.io"],"resources":["clusteroperators","clusteroperators/status"],"verbs":["get","list","watch"]},{"apiGroups":["machineconfiguration.openshift.io"],"resources":["machineconfigpools","machineconfigs"],"verbs":["get","list","watch"]},{"apiGroups":[""],"resources":["nodes"],"verbs":["get","list","watch"]},{"apiGroups":[""],"resources":["events"],"verbs":["get","list","watch"]},{"apiGroups":["updateservice.operator.openshift.io"],"resources":["updateservices"],"verbs":["get","list","watch"]}])[] | {a:((.apiGroups//[])|sort), r:((.resources//[])|sort), v:((.verbs//[])|sort), n:((.resourceNames//[])|sort)} ]|sort) as $expected | (($actual==$expected) and (($o.metadata.annotations["rbac.authorization.kubernetes.io/autoupdate"]//"")=="false")) ]'
+jq_filter='[ . as $o | ([ $o.rules[] | {a:((.apiGroups//[])|sort), r:((.resources//[])|sort), v:((.verbs//[])|sort), n:((.resourceNames//[])|sort)} ]|sort) as $actual | ([ ([{"apiGroups":["config.openshift.io"],"resources":["clusterversions"],"verbs":["get","list","watch","patch","update"]},{"apiGroups":["config.openshift.io"],"resources":["clusteroperators","clusteroperators/status"],"verbs":["get","list","watch"]},{"apiGroups":["machineconfiguration.openshift.io"],"resources":["machineconfigpools"],"verbs":["get","list","watch"]},{"apiGroups":[""],"resources":["nodes"],"verbs":["get","list","watch"]},{"apiGroups":[""],"resources":["events"],"verbs":["get","list","watch"]},{"apiGroups":["updateservice.operator.openshift.io"],"resources":["updateservices"],"verbs":["get","list","watch"]}])[] | {a:((.apiGroups//[])|sort), r:((.resources//[])|sort), v:((.verbs//[])|sort), n:((.resourceNames//[])|sort)} ]|sort) as $expected | (($actual==$expected) and (($o.metadata.annotations["rbac.authorization.kubernetes.io/autoupdate"]//"")=="false")) ]'
 
 # Filtered path: this is what the scan actually reads
 filteredpath="/kubernetes-api-resources/apis/rbac.authorization.k8s.io/v1/clusterroles/upgrade-admin-core#$(echo -n "/apis/rbac.authorization.k8s.io/v1/clusterroles/upgrade-admin-core$jq_filter" | sha256sum | awk '{print $1}')"
