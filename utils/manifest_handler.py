@@ -63,8 +63,9 @@ def _validate_schema(manifest, path):
         ) from None
     with open(SCHEMA_PATH, "r") as f:
         schema = json.load(f)
+    validator = jsonschema.validators.validator_for(schema)(schema)
     errors = sorted(
-        jsonschema.Draft7Validator(schema).iter_errors(manifest),
+        validator.iter_errors(manifest),
         key=lambda e: [str(part) for part in e.absolute_path])
     if not errors:
         return
