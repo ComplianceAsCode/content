@@ -398,9 +398,17 @@ python3 utils/nist_sync/export_to_gemara.py --mode profiles \
 - plans for rules the product's data stream does not ship cannot be scanned, so
   they are dropped (and listed) when the data stream is available.
 
-The rule-variable mapping (`build/<product>/rule_variable_mapping.json`) is a
-full-build artifact that `--datastream` does not emit; both scripts generate it
-on demand from the built OVAL and fail rather than continue with a partial one.
+A variable is attached to a rule when the rule's check **or** remediation uses
+it. Three sources are combined, because none is complete alone: the built OVAL
+(`build/<product>/rule_variable_mapping.json`), the variable markers in the
+rendered remediations (`build/<product>/fixes*/`, e.g. `(bash-populate var_x)`),
+and whole-name mentions in `rule.yml`. A variable only a remediation uses, such
+as `var_system_crypto_policy` for `crypto_policy_not_overridden` (an SCE check),
+is otherwise silently dropped.
+
+The rule-variable mapping is a full-build artifact that `--datastream` does not
+emit; both scripts generate it on demand from the built OVAL and fail rather
+than continue with a partial one.
 Staging also refuses an export that belongs to a different framework than the
 one being staged.
 

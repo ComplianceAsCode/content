@@ -132,7 +132,6 @@ def extract_rules_from_catalog(
     rule_to_controls: Dict[str, List[str]] = {}
     rule_to_parameters: Dict[str, Dict[str, str]] = {}
     rule_index = _rule_content_index()
-    rule_var_map = build_data.rule_variables() if build_data is not None else {}
 
     for ctrl in controls:
         ctrl_id = ctrl.get("id", "")
@@ -154,7 +153,10 @@ def extract_rules_from_catalog(
             # Union of two complementary sources (same as profiles mode): the
             # OVAL-derived mapping catches OVAL/template-only variables, rule.yml
             # text catches remediation-only ones. Whole-name match.
-            used = {v for v in rule_var_map.get(rule_id, []) if v in variables}
+            used = (
+                {v for v in build_data.variables_used_by(rule_id) if v in variables}
+                if build_data is not None else set()
+            )
             rule_content = rule_index.get(rule_id, "")
             if rule_content:
                 used |= {v for v in variables if mentions_name(rule_content, v)}

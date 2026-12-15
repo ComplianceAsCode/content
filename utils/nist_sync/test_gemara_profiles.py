@@ -44,6 +44,9 @@ EXPECTED_PARAMS = {
         "stig": (
             ("accounts_password_pam_minlen", "var_password_pam_minlen", None),
             ("networkmanager_dns_mode", "var_networkmanager_dns_mode", "explicit_default"),
+            # Remediation-only: the banner text is written by the fix, the
+            # OVAL check reads login_banner_text instead.
+            ("banner_etc_issue", "login_banner_contents", "dod_default"),
         ),
         "ospp": (
             ("enable_authselect", "var_authselect_profile", "minimal"),
@@ -70,6 +73,9 @@ LITERAL_VALUES = {
         "stig": (
             ("accounts_password_pam_ucredit", "var_password_pam_ucredit", "-1"),
             ("accounts_tmout", "var_accounts_tmout", "600"),
+            # Used only by the remediations (the check is an SCE script that
+            # never reads it): invisible to the OVAL mapping and to rule.yml.
+            ("crypto_policy_not_overridden", "var_system_crypto_policy", "FIPS"),
         ),
     },
 }

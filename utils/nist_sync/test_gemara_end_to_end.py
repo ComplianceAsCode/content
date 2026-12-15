@@ -30,6 +30,8 @@ Usage:
 """
 
 import argparse
+import json
+import re
 import shutil
 import subprocess
 import sys
@@ -51,8 +53,10 @@ from export_to_gemara import (  # noqa: E402
 from gemara.builddata import (  # noqa: E402
     BuildData,
     is_rule_attribute_assignment,
+    mentions_name,
 )
 from gemara.frameworks import get_framework  # noqa: E402
+from gemara.policy import _rule_content_index  # noqa: E402
 from gemara.profiles import read_resolved_profile, sanitize_id  # noqa: E402
 
 _YAML = YAML()
@@ -80,6 +84,55 @@ class Result:
               + (f" — {detail}" if detail and not cond else ""))
         if not cond:
             self.failed += 1
+
+
+# Independent copy of the remediation variable markers, deliberately NOT imported
+# from gemara.builddata: the audit must not share the exporter's code, or a bug
+# there would be invisible here.
+_REMEDIATION_MARKER = re.compile(
+    r"\((?:bash-populate|kickstart-populate|blueprint-populate|xccdf-var)"
+    r"\s+([A-Za-z0-9_]+)\)"
+)
+
+
+class VariableTruth:
+    """Which XCCDF variables each rule uses, read straight from the build.
+
+    A variable belongs on a rule's assessment plan when the rule's check or any
+    of its remediations uses it: the built OVAL (rule_variable_mapping.json),
+    the rendered remediations' variable markers, or a whole-name mention in
+    rule.yml. Computed independently of the exporter.
+    """
+
+    def __init__(self, product: str, build_dir: Path) -> None:
+        self.product_dir = build_dir / product
+        mapping = self.product_dir / "rule_variable_mapping.json"
+        self.oval = json.loads(mapping.read_text()) if mapping.exists() else {}
+        self.text = _rule_content_index()
+        self._remediation: Dict[str, set] = {}
+
+    def remediation(self, rule: str) -> set:
+        if rule not in self._remediation:
+            found: set = set()
+            for base in ("fixes", "fixes_from_templates"):
+                root = self.product_dir / base
+                if not root.is_dir():
+                    continue
+                for language_dir in root.iterdir():
+                    for path in language_dir.glob(f"{rule}.*"):
+                        found |= set(_REMEDIATION_MARKER.findall(
+                            path.read_text(encoding="utf-8", errors="ignore")))
+            self._remediation[rule] = found
+        return self._remediation[rule]
+
+    def used(self, rule: str, candidates) -> set:
+        content = self.text.get(rule, "")
+        names = set(candidates)
+        return (
+            {v for v in self.oval.get(rule, []) if v in names}
+            | {v for v in self.remediation(rule) if v in names}
+            | {v for v in names if content and mentions_name(content, v)}
+        )
 
 
 def _load(path: Path) -> Any:
@@ -140,6 +193,9 @@ def audit_profiles_tree(
         return catalog_cache[cid]
 
     build_data = BuildData(product, build_dir)
+    truth = VariableTruth(product, build_dir)
+    expected_params = 0
+    missing_params: List[str] = []
     total_plans = 0
     uncovered = 0
     intra_dups = 0
@@ -200,6 +256,14 @@ def audit_profiles_tree(
         selectors: Dict[str, str] = {}
         for var, sel in resolved.variables:
             selectors.setdefault(var, sel)
+        # Every variable the profile sets that a selected rule's check OR
+        # remediation uses must be a parameter of that rule's plan.
+        plan_params = {p["id"]: {prm["id"] for prm in p.get("parameters", [])} for p in plans}
+        for rule in resolved.rules:
+            needed = truth.used(rule, selectors)
+            expected_params += len(needed)
+            for var in sorted(needed - plan_params.get(rule, set())):
+                missing_params.append(f"{pf.name}:{rule}:{var}")
         for plan in plans:
             for prm in plan.get("parameters", []):
                 sel = selectors.get(prm["id"])
@@ -233,6 +297,10 @@ def audit_profiles_tree(
     r.check(dotted == 0,
             f"{product}: no rule-level override became a requirement id",
             f"{dotted} dotted ids")
+    r.check(not missing_params,
+            f"{product}: every variable a selected rule's check or remediation "
+            f"uses is a plan parameter ({expected_params} expected)",
+            f"{len(missing_params)} missing, e.g. {'; '.join(missing_params[:4])}")
     r.check(not value_mismatches,
             f"{product}: all parameter values are resolved values",
             "; ".join(value_mismatches[:5]))
@@ -296,6 +364,58 @@ def audit_control_file_staging(
                 f"{product}: nothing is staged on refusal", f"{len(leaked)} files")
 
 
+def audit_nist_staging_variables(product: str, build_dir: Path, r: Result) -> None:
+    """The staged NIST Policy carries every variable its rules use.
+
+    A control file's var=value applies to every rule of the catalog that uses
+    the variable (a rule is declared by one control, the variable may be set by
+    another). Compared against the independent VariableTruth.
+    """
+    import generate_policies_pr as gpp
+    from gemara.catalog import VARIABLE_TEXT_RE
+
+    nist = get_framework("nist")
+    build_data = BuildData(product, build_dir)
+    truth = VariableTruth(product, build_dir)
+    with tempfile.TemporaryDirectory() as tmp:
+        gemara_dir = Path(tmp) / "gemara"
+        try:
+            export_product(
+                product, _REPO_ROOT, None, gemara_dir, include_mapping=False,
+                include_guidance=False, validate=False, gemara_schema=None,
+                verbose=False, framework=nist,
+            )
+        except FileNotFoundError as exc:
+            print(f"  [SKIP] no NIST control file for {product}: {exc}")
+            return
+        out = Path(tmp) / "staged"
+        ok = gpp.stage_product(product, gemara_dir, out, nist, False, build_data=build_data)
+        r.check(ok, f"{product}: NIST control-file staging succeeds")
+        if not ok:
+            return
+        catalog = _load(gemara_dir / product / "control_catalog.yaml")
+        policy = _load(out / "governance" / "policies" / f"{nist.catalog_id(product)}-policy.yaml")
+
+    assigned = {
+        match.group(1)
+        for ctrl in catalog["controls"]
+        for req in ctrl["assessment-requirements"]
+        for match in [VARIABLE_TEXT_RE.match(req.get("text", ""))]
+        if match
+    }
+    missing: List[str] = []
+    expected = 0
+    for plan in policy["adherence"]["assessment-plans"]:
+        have = {prm["id"] for prm in plan.get("parameters", [])}
+        needed = truth.used(plan["id"], assigned)
+        expected += len(needed)
+        missing += [f"{plan['id']}:{v}" for v in sorted(needed - have)]
+    r.check(not missing,
+            f"{product}: staged NIST policy carries every variable its rules use "
+            f"({expected} expected)",
+            f"{len(missing)} missing, e.g. {'; '.join(missing[:4])}")
+
+
 def cue_vet_tree(root: Path, r: Result) -> None:
     """Audit 7: optional CUE validation of every yaml under root."""
     cue = shutil.which("cue")
@@ -354,6 +474,9 @@ def run_product(product: str, build_dir: Path, r: Result) -> None:
         print("\n[6] control-file mode: export + staging consistency")
         fw_a, fw_b = DEFAULT_CONTROL_FRAMEWORKS.get(product, ("stig", "cis"))
         audit_control_file_staging(product, fw_a, fw_b, r)
+
+        print("\n[6b] control-file mode: NIST staging carries every used variable")
+        audit_nist_staging_variables(product, build_dir, r)
 
         print("\n[7] CUE (optional)")
         cue_vet_tree(out, r)

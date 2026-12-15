@@ -109,20 +109,26 @@ def pair_vars_to_rules(
     variables: List[Tuple[str, str]],
     build_data: Optional[Any] = None,
 ) -> List[ProfileRuleEntry]:
-    """Attach each profile variable to the selected rules whose checks use it.
+    """Attach each profile variable to the selected rules whose check or fix uses it.
 
     CaC lists rules and variables as flat siblings in a profile, so they must be
-    paired. Two concerns the naive "scan rule.yml text" approach gets wrong:
+    paired. A variable belongs to a rule when any of three sources says so, and
+    none of them is complete on its own:
 
-    * A variable can be referenced only by a rule's OVAL or a template, never by
-      ``rule.yml`` — e.g. STIG's ``login_banner_text``. We therefore prefer the
-      build's ``rule_variable_mapping.json`` (derived from the built OVAL), via
-      ``build_data.rule_variables()``, and fall back to text matching only when
-      that mapping is unavailable.
-    * The profile records an option *selector* (``var_password_pam_ucredit=1``),
-      but the OpenSCAP provider writes the parameter verbatim as a
-      ``<set-value>``. We resolve the selector to the value the check uses
-      (``-1``) through ``build_data.resolve_variable_value``.
+    * the built OVAL (``rule_variable_mapping.json``) — variables only an OVAL
+      check or template reads, e.g. STIG's ``login_banner_text``;
+    * the rendered remediations (``build/<product>/fixes*``) — variables only a
+      remediation uses, e.g. ``var_system_crypto_policy`` for
+      ``crypto_policy_not_overridden``, whose check is an SCE script;
+    * a whole-name mention in ``rule.yml`` — when no build is available.
+
+    The first two come from ``build_data.variables_used_by``; the third is always
+    added.
+
+    Separately, the profile records an option *selector*
+    (``var_password_pam_ucredit=1``), but the OpenSCAP provider writes the
+    parameter verbatim as a ``<set-value>``. We resolve the selector to the value
+    the check uses (``-1``) through ``build_data.resolve_variable_value``.
     """
     # Keep the first selector seen for each variable, preserving profile order.
     selectors: Dict[str, str] = {}
@@ -130,9 +136,6 @@ def pair_vars_to_rules(
         if var and var not in selectors:
             selectors[var] = sel
 
-    rule_var_map: Dict[str, List[str]] = (
-        build_data.rule_variables() if build_data is not None else {}
-    )
     text_idx: Optional[Dict[str, str]] = None
 
     out: List[ProfileRuleEntry] = []
@@ -143,7 +146,10 @@ def pair_vars_to_rules(
         #   * rule.yml text catches variables used only by remediation (e.g.
         #     var_networkmanager_dns_mode, var_authselect_profile), which the
         #     OVAL-derived mapping never sees.
-        used = {v for v in rule_var_map.get(rule_id, []) if v in selectors}
+        used = (
+            {v for v in build_data.variables_used_by(rule_id) if v in selectors}
+            if build_data is not None else set()
+        )
         if text_idx is None:
             text_idx = _rule_content_index()
         content = text_idx.get(rule_id, "")

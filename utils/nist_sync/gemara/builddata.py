@@ -10,6 +10,11 @@ Three artifacts matter:
 * ``build/<product>/rule_variable_mapping.json`` — which variables each rule's
   check (OVAL / template-generated) actually reads. Raw ``rule.yml`` text
   matching misses variables used only by OVAL or templates.
+* ``build/<product>/fixes*/<language>/<rule>.*`` — the rendered remediations.
+  Each declares the variables it uses with a fixed marker
+  (``(bash-populate var_x)``, ``(xccdf-var var_x)``, ...). A variable that only
+  a remediation uses (the check being SCE or not reading it) is invisible to the
+  OVAL mapping and to ``rule.yml`` unless its prose happens to name it.
 * ``build/<product>/controls/<stem>.json`` — the *compiled* control file, with
   cross-policy references (``rules: [other_policy:control]``) resolved.
   ``ssg.controls.Policy`` on the source YAML does not resolve them.
@@ -58,6 +63,15 @@ def is_rule_attribute_assignment(entry: str) -> bool:
     return bool(_RULE_ATTRIBUTE_RE.match(entry))
 
 
+# Markers the rendered remediations use to declare an XCCDF variable they read,
+# one per remediation language: bash, Ansible, kickstart and blueprint.
+_REMEDIATION_VARIABLE_RE = re.compile(
+    r"\((?:bash-populate|kickstart-populate|blueprint-populate|xccdf-var)"
+    r"\s+([A-Za-z0-9_]+)\)"
+)
+_REMEDIATION_DIRS = ("fixes", "fixes_from_templates")
+
+
 class BuildData:
     """Lazy, per-product access to the build directory."""
 
@@ -66,6 +80,7 @@ class BuildData:
         self.build_dir = Path(build_dir)
         self._variable_definitions: Optional[Dict[str, Dict[str, Any]]] = None
         self._rule_variables: Optional[Dict[str, List[str]]] = None
+        self._remediation_variables: Optional[Dict[str, List[str]]] = None
 
     # -- variables ----------------------------------------------------------
 
@@ -128,6 +143,55 @@ class BuildData:
                     data = {}
             self._rule_variables = data
         return self._rule_variables
+
+    def remediation_variables(self) -> Dict[str, List[str]]:
+        """Variables each rule's rendered remediations declare, by rule id.
+
+        Read from ``build/<product>/fixes*/<language>/<rule>.*``: the build
+        renders every remediation with a marker per XCCDF variable it uses, so
+        this is exact, like the OVAL ``var_ref`` mapping. It catches variables
+        used only by a remediation (e.g. ``var_system_crypto_policy`` for
+        ``crypto_policy_not_overridden``, whose check is an SCE script that never
+        reads it).
+        """
+        if self._remediation_variables is None:
+            found: Dict[str, List[str]] = {}
+            product_dir = self.build_dir / self.product
+            for base in _REMEDIATION_DIRS:
+                root = product_dir / base
+                if not root.is_dir():
+                    continue
+                for language_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+                    for path in sorted(language_dir.iterdir()):
+                        if not path.is_file():
+                            continue
+                        try:
+                            text = path.read_text(encoding="utf-8", errors="ignore")
+                        except OSError:
+                            # An unreadable file is reported by the build itself;
+                            # skip it rather than abort the export.
+                            continue
+                        names = _REMEDIATION_VARIABLE_RE.findall(text)
+                        if names:
+                            bucket = found.setdefault(path.stem, [])
+                            for name in names:
+                                if name not in bucket:
+                                    bucket.append(name)
+            self._remediation_variables = found
+        return self._remediation_variables
+
+    def variables_used_by(self, rule_id: str) -> List[str]:
+        """Every XCCDF variable a rule's check OR remediation uses.
+
+        The union of the OVAL-derived mapping and the rendered remediations.
+        A profile's ``var=value`` applies to both, so either use makes the
+        variable a parameter of the rule's assessment plan.
+        """
+        names = list(self.rule_variables().get(rule_id, []))
+        for name in self.remediation_variables().get(rule_id, []):
+            if name not in names:
+                names.append(name)
+        return names
 
     # -- compiled controls --------------------------------------------------
 
