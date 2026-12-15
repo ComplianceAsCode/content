@@ -12,11 +12,11 @@
 readarray -t files_containing_omfwd < <(grep -lzP '(?m)^[^#\n]*\baction\s*\(\s*(?i:type)\s*=\s*"omfwd"' /etc/rsyslog.conf /etc/rsyslog.d/*.conf 2>/dev/null)
 if [ ${#files_containing_omfwd[@]} -gt 0 ]; then
     for file in "${files_containing_omfwd[@]}"; do
-        # Edit the whole file at once. \x01 marks ossl drivers, which the check accepts in
-        # lowercase only, and then the actions that have a driver, so only a missing or invalid
-        # driver becomes gtls.
+        # Edit the whole file at once. \x01 marks ossl drivers, which the check accepts with
+        # the key in any case and the value in lowercase only, and then the actions that have a
+        # driver, so only a missing or invalid driver becomes gtls.
         sed -i -E -e 'H;$!d;x;s/^\n//' \
-            -e 's/(\b[Ss]tream[Dd]river\s*=\s*")(ossl")/\1\x01\2/g' \
+            -e 's/(\b[Ss][Tt][Rr][Ee][Aa][Mm][Dd][Rr][Ii][Vv][Ee][Rr]\s*=\s*")(ossl")/\1\x01\2/g' \
             -e 's/({{{ omfwd_action }}}[^)]*\bstreamdriver\s*=\s*")[^"\x01]*"/\1{{{ stream_driver }}}"/gI' \
             -e 's/{{{ omfwd_action }}}([^)]*\bstreamdriver\s*=)/\1\x01\3/gI' \
             -e 's/{{{ omfwd_action }}}([^\x01])/\1 StreamDriver="{{{ stream_driver }}}"\3/gI' \
