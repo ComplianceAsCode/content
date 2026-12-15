@@ -7,6 +7,14 @@ description: |-
     Edit the file <tt>/etc/postfix/main.cf</tt> to ensure that only the following
     <tt>relayhost</tt> line appears:
     <pre>relayhost = {{{ xccdf_value("var_postfix_relayhost") }}}</pre>
+    In <tt>/etc/postfix/main.cf</tt>, a line that starts with whitespace
+    continues the previous line, so the value can also be written on indented
+    lines, for example:
+    <pre>relayhost =
+        {{{ xccdf_value("var_postfix_relayhost") }}}</pre>
+    The complete value of every <tt>relayhost</tt> setting, including its
+    continuation lines, must be
+    <tt>{{{ xccdf_value("var_postfix_relayhost") }}}</tt>.
 
 rationale: |-
     A central outbound email location ensures messages sent from any network host
@@ -19,7 +27,9 @@ ocil_clause: 'it is not'
 
 ocil: |-
     Run the following command to ensure postfix routes mail to this system:
-    <pre>$ grep relayhost /etc/postfix/main.cf</pre>
-    If properly configured, the output should show only <tt>{{{ xccdf_value("var_postfix_relayhost") }}}</tt>.
+    <pre>$ sudo postconf relayhost</pre>
+    If properly configured, the output should show only
+    <tt>relayhost = {{{ xccdf_value("var_postfix_relayhost") }}}</tt>, with no
+    warning about an overridden <tt>relayhost</tt> entry.
 
 platform: package[postfix]
