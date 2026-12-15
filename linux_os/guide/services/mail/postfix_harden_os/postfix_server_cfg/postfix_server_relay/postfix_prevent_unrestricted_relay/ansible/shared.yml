@@ -4,11 +4,180 @@
 # complexity = low
 # disruption = low
 
-{{{ ansible_set_config_file(file="/etc/postfix/main.cf",
-                  parameter="smtpd_client_restrictions",
-                  value="permit_mynetworks,reject",
-                  create=true,
-                  mode='0644',
-                  separator=" = ",
-                  separator_regex="\s*=\s*",
-                  prefix_regex="^[ \\t]*", rule_title=rule_title) }}}
+- name: "{{{ rule_title }}} - Check for the Postfix configuration file"
+  ansible.builtin.stat:
+    path: /etc/postfix/main.cf
+    follow: true
+    get_checksum: false
+  register: postfix_relay_main_cf
+
+- name: "{{{ rule_title }}} - Resolve the target of a missing configuration file"
+  ansible.builtin.stat:
+    path: /etc/postfix/main.cf
+    follow: false
+    get_checksum: false
+  register: postfix_relay_missing_path
+  when: not postfix_relay_main_cf.stat.exists
+
+- name: "{{{ rule_title }}} - Read the Postfix configuration file"
+  ansible.builtin.slurp:
+    src: /etc/postfix/main.cf
+  register: postfix_relay_config
+  when: postfix_relay_main_cf.stat.exists
+
+- name: "{{{ rule_title }}} - Read the effective client restrictions"
+  ansible.builtin.command:
+    argv:
+      - postconf
+      - -c
+      - /etc/postfix
+      - -h
+      - smtpd_client_restrictions
+  register: postfix_relay_current
+  changed_when: false
+  check_mode: false
+  when: postfix_relay_main_cf.stat.exists
+
+- name: "{{{ rule_title }}} - Determine whether client restrictions need updating"
+  ansible.builtin.set_fact:
+    # Check the logical value as well as the physical assignments: the scanner
+    # requires a complete setting on one line and checks every duplicate.
+    postfix_relay_needs_update: >-
+      {{ not postfix_relay_main_cf.stat.exists or
+         (postfix_relay_current.stdout | default('') | regex_findall('[^,\s]+')) !=
+         ['permit_mynetworks', 'reject'] or
+         (postfix_relay_config.content | default('') | b64decode |
+          regex_findall('(?m)^smtpd_client_restrictions[ \t]*=')) | length == 0 or
+         (postfix_relay_config.content | default('') | b64decode |
+          regex_findall('(?m)^smtpd_client_restrictions[ \t]*=')) | length !=
+         (postfix_relay_config.content | default('') | b64decode |
+          regex_findall('(?m)^smtpd_client_restrictions[ \t]*=[ \t]*permit_mynetworks[ \t]*[, \t][ \t]*reject[ \t]*$')) | length }}
+
+- name: "{{{ rule_title }}} - Update the client restrictions"
+  when: postfix_relay_needs_update | bool
+  block:
+    - name: "{{{ rule_title }}} - Create a missing Postfix configuration file"
+      ansible.builtin.copy:
+        # copy follow alone does not preserve a dangling symlink.
+        dest: "{{ postfix_relay_missing_path.stat.lnk_source | default('/etc/postfix/main.cf') }}"
+        content: "smtpd_client_restrictions = permit_mynetworks,reject\n"
+        mode: '0644'
+      when: not postfix_relay_main_cf.stat.exists
+
+    - name: "{{{ rule_title }}} - Would update the client restrictions"
+      ansible.builtin.debug:
+        msg: "Would set smtpd_client_restrictions to permit_mynetworks,reject"
+      changed_when: true
+      when:
+        - ansible_check_mode
+        - postfix_relay_main_cf.stat.exists
+
+    - name: "{{{ rule_title }}} - Prepare the complete client restriction assignments"
+      when:
+        - not ansible_check_mode
+        - postfix_relay_main_cf.stat.exists
+      block:
+        # postconf edits complete logical assignments, but replaces symlinks and
+        # file permissions. Stage its output before installing it with copy.
+        - name: "{{{ rule_title }}} - Create a private staging directory"
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: postfix-relay-
+          register: postfix_relay_stage
+
+        - name: "{{{ rule_title }}} - Stage the existing configuration"
+          ansible.builtin.copy:
+            dest: "{{ postfix_relay_stage.path }}/main.cf"
+            content: "{{ postfix_relay_config.content | b64decode }}"
+            mode: '0600'
+
+        - name: "{{{ rule_title }}} - Replace the staged client restrictions"
+          ansible.builtin.command:
+            argv:
+              - postconf
+              - -c
+              - "{{ postfix_relay_stage.path }}"
+              - -e
+              - smtpd_client_restrictions = permit_mynetworks,reject
+          changed_when: true
+
+        - name: "{{{ rule_title }}} - Read the corrected configuration"
+          ansible.builtin.slurp:
+            src: "{{ postfix_relay_stage.path }}/main.cf"
+          register: postfix_relay_staged_config
+
+        - name: "{{{ rule_title }}} - Install the corrected configuration"
+          ansible.builtin.copy:
+            dest: /etc/postfix/main.cf
+            content: "{{ postfix_relay_staged_config.content | b64decode }}"
+            follow: true
+            mode: "{{ postfix_relay_main_cf.stat.mode }}"
+            owner: "{{ postfix_relay_main_cf.stat.uid }}"
+            group: "{{ postfix_relay_main_cf.stat.gid }}"
+
+    - name: "{{{ rule_title }}} - Validate and activate the client restrictions"
+      when: not ansible_check_mode
+      block:
+        - name: "{{{ rule_title }}} - Verify the effective client restrictions"
+          ansible.builtin.command:
+            argv: [postconf, -c, /etc/postfix, -h, smtpd_client_restrictions]
+          register: postfix_relay_verified
+          changed_when: false
+          failed_when: >-
+            postfix_relay_verified.rc != 0 or
+            postfix_relay_verified.stdout | trim != 'permit_mynetworks,reject'
+
+        - name: "{{{ rule_title }}} - Check the Postfix configuration"
+          ansible.builtin.command:
+            argv: [postfix, -c, /etc/postfix, check]
+          changed_when: false
+
+        - name: "{{{ rule_title }}} - Check whether Postfix is running"
+          ansible.builtin.command:
+            argv: [postfix, -c, /etc/postfix, status]
+          register: postfix_relay_status
+          changed_when: false
+          failed_when: postfix_relay_status.rc not in [0, 1]
+
+        - name: "{{{ rule_title }}} - Reload an active Postfix instance"
+          ansible.builtin.command:
+            argv: [postfix, -c, /etc/postfix, reload]
+          changed_when: true
+          when: postfix_relay_status.rc == 0
+  rescue:
+    # Leave a failed update eligible for retry. Otherwise a failed check or
+    # reload could leave canonical disk content and skip activation next time.
+    - name: "{{{ rule_title }}} - Restore the original configuration after failure"
+      ansible.builtin.copy:
+        dest: /etc/postfix/main.cf
+        content: "{{ postfix_relay_config.content | b64decode }}"
+        follow: true
+        mode: "{{ postfix_relay_main_cf.stat.mode }}"
+        owner: "{{ postfix_relay_main_cf.stat.uid }}"
+        group: "{{ postfix_relay_main_cf.stat.gid }}"
+      when:
+        - not ansible_check_mode
+        - postfix_relay_main_cf.stat.exists
+
+    - name: "{{{ rule_title }}} - Remove the new configuration after failure"
+      ansible.builtin.file:
+        path: "{{ postfix_relay_missing_path.stat.lnk_source | default('/etc/postfix/main.cf') }}"
+        state: absent
+      when:
+        - not ansible_check_mode
+        - not postfix_relay_main_cf.stat.exists
+
+    - name: "{{{ rule_title }}} - Report the failed client restriction update"
+      ansible.builtin.fail:
+        msg: >-
+          The Postfix client restriction update failed. The original on-disk
+          configuration was restored when possible; check the preceding failure
+          before retrying. The running service state has not been verified.
+  always:
+    - name: "{{{ rule_title }}} - Remove the private staging directory"
+      ansible.builtin.file:
+        path: "{{ postfix_relay_stage.path }}"
+        state: absent
+      when:
+        - not ansible_check_mode
+        - postfix_relay_stage.path is defined
