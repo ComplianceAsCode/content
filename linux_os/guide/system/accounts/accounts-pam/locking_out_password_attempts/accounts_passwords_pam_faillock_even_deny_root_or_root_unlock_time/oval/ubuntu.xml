@@ -1,0 +1,61 @@
+<def-group>
+  <definition class="compliance" id="{{{ rule_id }}}" version="1">
+    {{{ oval_metadata("Include root in the lockout policy and check every explicit root timeout.", rule_title=rule_title) }}}
+    <criteria operator="AND">
+      <extend_definition definition_ref="accounts_passwords_pam_faillock_enabled"
+                         comment="pam_faillock is enabled in common-auth and common-account"/>
+      <criterion test_ref="test_{{{ rule_id }}}_root" comment="faillock.conf includes root in the lockout policy"/>
+      <criterion test_ref="test_{{{ rule_id }}}_invalid" comment="Reject non-numeric root timeouts and repeated module arguments"/>
+      <criterion test_ref="test_{{{ rule_id }}}_conf" comment="Each root timeout in faillock.conf meets the minimum"/>
+      <criterion test_ref="test_{{{ rule_id }}}_pam" comment="Each root timeout in common-auth meets the minimum"/>
+    </criteria>
+  </definition>
+
+  <ind:textfilecontent54_test id="test_{{{ rule_id }}}_root" version="1" check="all"
+      check_existence="at_least_one_exists" comment="Check for even_deny_root or root_unlock_time">
+    <ind:object object_ref="obj_{{{ rule_id }}}_root"/>
+  </ind:textfilecontent54_test>
+  <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_root" version="1">
+    <ind:filepath>{{{ pam_faillock_conf_path }}}</ind:filepath>
+    <ind:pattern operation="pattern match">^\h*(?:even_deny_root|root_unlock_time\h*=\h*[0-9]+)\h*(?:#.*)?$</ind:pattern>
+    <ind:instance datatype="int">1</ind:instance>
+  </ind:textfilecontent54_object>
+
+  <!-- A non-numeric timeout such as 'never' must not look like an omitted timeout. -->
+  <ind:textfilecontent54_test id="test_{{{ rule_id }}}_invalid" version="1" check="all"
+      check_existence="none_exist" comment="Reject invalid root_unlock_time settings">
+    <ind:object object_ref="obj_{{{ rule_id }}}_invalid"/>
+  </ind:textfilecontent54_test>
+  <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_invalid" version="1">
+    <ind:filepath operation="pattern match">^/etc/(?:security/faillock\.conf|pam\.d/common-auth)$</ind:filepath>
+    <ind:pattern operation="pattern match">^\h*(?:root_unlock_time\b(?!\h*=\h*[0-9]+\h*(?:#.*)?$)|auth\h+[^#\r\n]*\hpam_faillock\.so\h+(?:[^#\r\n]*\h)?root_unlock_time\b(?:(?!\h*=\h*[0-9]+(?:\h|#|$))|[^#\r\n]*\hroot_unlock_time\b))</ind:pattern>
+    <ind:instance datatype="int">1</ind:instance>
+  </ind:textfilecontent54_object>
+
+  <!-- With even_deny_root alone, root inherits unlock_time. An explicit timeout
+       takes precedence, including a pam_faillock.so argument in common-auth. -->
+  {{% for source in ['conf', 'pam'] %}}
+  <ind:textfilecontent54_test id="test_{{{ rule_id }}}_{{{ source }}}" version="1" check="all"
+      check_existence="any_exist" comment="Check all explicit root_unlock_time values">
+    <ind:object object_ref="obj_{{{ rule_id }}}_{{{ source }}}"/>
+    <ind:state state_ref="state_{{{ rule_id }}}_minimum"/>
+  </ind:textfilecontent54_test>
+  <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_{{{ source }}}" version="1">
+    {{% if source == 'conf' %}}
+    <ind:filepath>{{{ pam_faillock_conf_path }}}</ind:filepath>
+    <ind:pattern operation="pattern match">^\h*root_unlock_time\h*=\h*([0-9]+)\h*(?:#.*)?$</ind:pattern>
+    {{% else %}}
+    <ind:filepath>/etc/pam.d/common-auth</ind:filepath>
+    <ind:pattern operation="pattern match">^\h*auth\h+[^#\r\n]*\hpam_faillock\.so\h+(?:[^#\r\n]*\h)?root_unlock_time\h*=\h*([0-9]+)\b</ind:pattern>
+    {{% endif %}}
+    <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
+  </ind:textfilecontent54_object>
+  {{% endfor %}}
+
+  <external_variable id="var_accounts_passwords_pam_faillock_root_unlock_time" version="1"
+                     datatype="int" comment="Minimum root lockout time in seconds"/>
+  <ind:textfilecontent54_state id="state_{{{ rule_id }}}_minimum" version="1">
+    <ind:subexpression datatype="int" operation="greater than or equal"
+                       var_ref="var_accounts_passwords_pam_faillock_root_unlock_time"/>
+  </ind:textfilecontent54_state>
+</def-group>

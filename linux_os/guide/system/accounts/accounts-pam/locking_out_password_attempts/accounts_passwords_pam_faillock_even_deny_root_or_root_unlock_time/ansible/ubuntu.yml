@@ -1,0 +1,64 @@
+# platform = Ubuntu 24.04,Ubuntu 26.04
+# reboot = false
+# strategy = restrict
+# complexity = low
+# disruption = low
+
+{{{ ansible_instantiate_variables("var_accounts_passwords_pam_faillock_root_unlock_time") }}}
+
+- name: "{{{ rule_title }}} - Check for the active PAM entries"
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -Eq
+      - "{{ item.pattern }}"
+      - "{{ item.path }}"
+  loop:
+    - path: /etc/pam.d/common-auth
+      pattern: '^\s*auth\s+(required|requisite)\s+pam_faillock\.so\s+preauth\b'
+    - path: /etc/pam.d/common-auth
+      pattern: '^\s*auth\s+\[default=die\]\s+pam_faillock\.so\s+authfail\b'
+    - path: /etc/pam.d/common-account
+      pattern: '^\s*account\s+required\s+pam_faillock\.so\b'
+  register: root_faillock_entries
+  changed_when: false
+  failed_when: root_faillock_entries.rc not in [0, 1]
+  check_mode: false
+
+- name: "{{{ rule_title }}} - Enable pam_faillock if needed"
+  when: 1 in root_faillock_entries.results | map(attribute='rc') | list
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  block:
+    {{{ ansible_pam_faillock_enable(rule_title=rule_title) | indent(4) }}}
+
+- name: "{{{ rule_title }}} - Check for the faillock configuration file"
+  ansible.builtin.stat:
+    path: "{{{ pam_faillock_conf_path }}}"
+  register: root_faillock_file
+
+- name: "{{{ rule_title }}} - Read the root lockout settings"
+  ansible.builtin.slurp:
+    src: "{{{ pam_faillock_conf_path }}}"
+  register: root_faillock_config
+  when: root_faillock_file.stat.exists
+
+- name: "{{{ rule_title }}} - Include root in the lockout policy"
+  ansible.builtin.lineinfile:
+    path: "{{{ pam_faillock_conf_path }}}"
+    line: even_deny_root
+    create: true
+    mode: "{{ root_faillock_file.stat.mode | default('0644') }}"
+  when: >-
+    root_faillock_config.content | default('') | b64decode
+    is not search('(?m)^[ \t]*even_deny_root[ \t]*(?:#.*)?$')
+
+- name: "{{{ rule_title }}} - Raise short root timeouts to the minimum"
+  ansible.builtin.replace:
+    path: "{{{ pam_faillock_conf_path }}}"
+    regexp: '^([ \t]*root_unlock_time[ \t]*=[ \t]*){{ item }}([ \t]*(?:#.*)?)$'
+    replace: '\g<1>{{ var_accounts_passwords_pam_faillock_root_unlock_time }}\g<2>'
+  loop: >-
+    {{ root_faillock_config.content | default('') | b64decode |
+       regex_findall('(?m)^[ \t]*root_unlock_time[ \t]*=[ \t]*([0-9]+|never)[ \t]*(?:#.*)?$') | unique }}
+  when: item == 'never' or item | int < var_accounts_passwords_pam_faillock_root_unlock_time | int
