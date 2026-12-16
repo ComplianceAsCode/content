@@ -16,7 +16,7 @@ jobs:
     name: Build and Stabilization Tests on Fedora Latest (Container)
     runs-on: ubuntu-latest
     container:
-      image: fedora:latest
+      image: registry.fedoraproject.org/fedora:latest
     steps:
       - name: Install Deps
         run: dnf install -y cmake ninja-build openscap-utils python3-pyyaml python3-jinja2 python3-pytest ansible libxslt python3-ansible-lint linkchecker java-latest-openjdk unar wget python-unversioned-command git-core python3-setuptools

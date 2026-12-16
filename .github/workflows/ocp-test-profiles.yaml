@@ -10,7 +10,7 @@ jobs:
     name: Identify rules changed in PR and test them in OCP Prow
     runs-on: ubuntu-latest
     container:
-      image: fedora:latest
+      image: registry.fedoraproject.org/fedora:latest
     permissions:
       pull-requests: write
     steps:

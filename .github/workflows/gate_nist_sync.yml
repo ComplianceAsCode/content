@@ -39,7 +39,7 @@ jobs:
     name: Run nist_sync scripts
     runs-on: ubuntu-latest
     container:
-      image: fedora:latest
+      image: registry.fedoraproject.org/fedora:latest
     env:
       PYTHONPATH: ${{ github.workspace }}
       PRODUCTS: rhel8,rhel9,rhel10

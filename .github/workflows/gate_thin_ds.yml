@@ -16,7 +16,7 @@ jobs:
         name: Build, Test on Fedora Latest (Container)
         runs-on: ubuntu-latest
         container:
-            image: fedora:latest
+            image: registry.fedoraproject.org/fedora:latest
         steps:
             -   name: Install Deps
                 run: dnf install -y cmake make openscap-utils python3-pyyaml bats ansible python3-pip ShellCheck git gcc gcc-c++ python3-devel python3-lxml python3-pytest python3-setuptools

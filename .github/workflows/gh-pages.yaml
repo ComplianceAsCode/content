@@ -16,7 +16,7 @@ jobs:
     name: Publish stats, tables and guides
     runs-on: ubuntu-latest
     container:
-      image: fedora:latest
+      image: registry.fedoraproject.org/fedora:latest
     env:
       PAGES_DIR: __pages
     steps:

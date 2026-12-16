@@ -10,7 +10,7 @@ jobs:
         name: Nightly build on Fedora Latest (Container)
         runs-on: ubuntu-latest
         container:
-            image: fedora:latest
+            image: registry.fedoraproject.org/fedora:latest
         steps:
             -   name: Install Dependencies
                 run: dnf install -y cmake ninja-build openscap-utils python3-pip python3-devel gcc-c++ ansible-lint libxslt ansible python3-setuptools
