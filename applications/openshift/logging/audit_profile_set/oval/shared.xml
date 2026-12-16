@@ -1,5 +1,5 @@
 <def-group>
-  <definition class="compliance" id="audit_profile_set" version="1">
+  <definition class="compliance" id="{{{ rule_id }}}" version="1">
     {{{ oval_metadata("The cluster audit profile should match the required profile or use AllRequestBodies when WriteRequestBodies is required.", rule_title=rule_title) }}}
     <criteria>
       <criterion comment="The API server configuration is available" test_ref="test_audit_profile_file_exists"/>
