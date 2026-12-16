@@ -9,6 +9,14 @@ title: Disable XWayland
 {{% else %}}
 {{% set gdm_conf_path = '/etc/gdm/custom.conf' %}}
 {{% endif %}}
+{{% if product == "ubuntu2604" %}}
+{{% set xwayland_effect = "GDM 50 in Ubuntu 26.04 no longer reads <tt>WaylandEnable</tt>, so this "
+    ~ "setting does not disable XWayland. X11 applications still start through XWayland." %}}
+{{% set ocil_subject = "WaylandEnable is set to false" %}}
+{{% else %}}
+{{% set xwayland_effect = "This will disable XWayland support in GDM." %}}
+{{% set ocil_subject = "XWayland is disabled" %}}
+{{% endif %}}
 
 description: |-
   Edit the file <tt>{{{ gdm_conf_path }}}</tt> and add or modify the following line in the
@@ -18,7 +26,7 @@ description: |-
   WaylandEnable=false
   </pre>
   <p>
-  This will disable XWayland support in GDM.
+  {{{ xwayland_effect }}}
   </p>
 
 rationale: |-
@@ -42,7 +50,7 @@ ocil_clause: |-
   The WaylandEnable parameter is not set to false in the [daemon] section of the {{{ gdm_conf_path }}} file.
 
 ocil: |-
-  To verify that XWayland is disabled, run the following command:
+  To verify that {{{ ocil_subject }}}, run the following command:
   <pre>sed -n '/\[daemon\]/,/\[/p' {{{ gdm_conf_path }}} | grep -Psi '^\h*waylandenable\b'</pre>
   The output should return the following:
   <pre>
