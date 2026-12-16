@@ -15,12 +15,10 @@
 
   <ind:textfilecontent54_object id="object_auditd_data_retention_space_left_action" version="2">
     <ind:filepath>/etc/audit/auditd.conf</ind:filepath>
-    <!-- Allow only space (exactly) as delimiter: https://fedorahosted.org/audit/browser/trunk/src/auditd-config.c#L426 -->
-    <!-- Require at least one space before and after the equal sign -->
-    <!-- Capture the action. auditd ignores words after it, but exec needs an absolute script
-         path next. -->
-    <ind:pattern operation="pattern match">^[ ]*space_left_action[ ]+=[ ]+((?i:exec)(?=[ ]+/)|(?!(?i:exec)(?:[ ]|$))\S+)(?:[ ]+\S+)*[ ]*$</ind:pattern>
-    <ind:instance datatype="int">1</ind:instance>
+    <!-- auditd reads every line and doesn't start if any is malformed, so capture each line
+         whose first word is the key, in any case, and let the state check the whole line. -->
+    <ind:pattern operation="pattern match">^([ \t]*(?i:space_left_action)(?:[ \t=].*)?)$</ind:pattern>
+    <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
   </ind:textfilecontent54_object>
 
   <ind:textfilecontent54_state id="state_auditd_data_retention_space_left_action" version="2">
@@ -28,11 +26,11 @@
   </ind:textfilecontent54_state>
 
   <local_variable datatype="string" id="var_auditd_space_left_action_regex" version="1"
-  comment="Build a case-insensitive regex that matches the whole action">
+  comment="Build a regex for a whole valid line: only spaces before the key and around the equal sign, an allowed action in any case, an absolute script path after exec, and any further words">
     <concat>
-      <literal_component>(?i)^(?:</literal_component>
+      <literal_component>^[ ]*(?i:space_left_action)[ ]+=[ ]+(?!(?i:exec)(?:[ ]*$|[ ]+[^/ ]))(?i:</literal_component>
       <variable_component var_ref="var_auditd_space_left_action"/>
-      <literal_component>)$</literal_component>
+      <literal_component>)(?=[ ]|$)(?:[ ]+\S+)*[ ]*$</literal_component>
     </concat>
   </local_variable>
 

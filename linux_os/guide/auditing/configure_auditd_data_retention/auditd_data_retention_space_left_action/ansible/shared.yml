@@ -9,8 +9,15 @@
   ansible.builtin.lineinfile:
     dest: /etc/audit/auditd.conf
     line: "space_left_action = {{ var_auditd_space_left_action.split('|')[0] }}"
-    regexp: '^\s*space_left_action\s*=\s*.*$'
+    regexp: '(?i)^[ \t]*space_left_action(?=[ \t=]|$).*$'
     state: present
     create: yes
     mode: 'u-x,g-wx,o-rwx'
   #notify: reload auditd
+
+# lineinfile changes only the last matching line, and auditd doesn't start if any is malformed
+- name: Configure auditd space_left Action on Low Disk Space in every setting
+  ansible.builtin.replace:
+    path: /etc/audit/auditd.conf
+    regexp: '(?i)^[ \t]*space_left_action(?=[ \t=]|$).*$'
+    replace: "space_left_action = {{ var_auditd_space_left_action.split('|')[0] }}"
