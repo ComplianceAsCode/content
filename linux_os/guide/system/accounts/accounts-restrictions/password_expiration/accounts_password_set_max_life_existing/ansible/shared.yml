@@ -5,12 +5,37 @@
 # disruption = low
 {{{ ansible_instantiate_variables("var_accounts_maximum_age_login_defs") }}}
 
+{{% if product in ['rhel8', 'rhel9', 'rhel10'] %}}
+- name: Validate the selected existing-account password-age ceiling
+  ansible.builtin.assert:
+    that:
+    - (var_accounts_maximum_age_login_defs | string) is match('^[1-9][0-9]*$')
+    - (var_accounts_maximum_age_login_defs | string) == (var_accounts_maximum_age_login_defs | int | string)
+    - var_accounts_maximum_age_login_defs | int <= 2147483647
+    fail_msg: The selected maximum password age must be a positive canonical decimal integer no greater than 2147483647. No account was changed.
+    quiet: true
+- name: Collect users with not correct maximum time period between password changes
+  ansible.builtin.command:
+    argv:
+    - awk
+    - -F
+    - ':'
+    - -v
+    - max_days={{ var_accounts_maximum_age_login_defs | int }}
+    - "{\n    names[$1]++\n    if (/^[^:]+:[^!*]/) {\n        applicable[$1] = 1\n        value = $5\n        digits = value\n        sub(/^\\+/, \"\", digits)\n        sub(/^0+/, \"\", digits)\n        if (NF != 9 || (value != \"\" && value != \"-1\" &&\n            (value !~ /^\\+?[0-9]+$/ || digits == \"\" || length(digits) > 10 ||\n             (length(digits) == 10 && \"x\" digits > \"x2147483647\")))) {\n            invalid = 1\n        }\n        if (value == \"\" || value == \"-1\" ||\n            (value ~ /^\\+?[0-9]+$/ && value + 0 > max_days)) {\n            selected[$1] = 1\n        }\n    }\n}\nEND {\n    for (name in applicable) {\n        if (names[name] != 1) invalid = 1\n    }\n    if (invalid) {\n        print \"Ambiguous, malformed, out-of-range or zero maximum password age for an applicable account; review required before any account changes.\" > \"/dev/stderr\"\n        exit 2\n    }\n    for (name in selected) print name\n}"
+    - /etc/shadow
+  register: user_names
+  changed_when: false
+  check_mode: false
+{{% else %}}
 - name: Collect users with not correct maximum time period between password changes
   ansible.builtin.command:
     cmd: awk -F':' '(/^[^:]+:[^!*]/ && ($5 > {{ var_accounts_maximum_age_login_defs }} || $5 == "")) {print $1}' /etc/shadow
   register: user_names
   changed_when: false
   check_mode: false
+
+{{% endif %}}
 
 {{% if product in ["ol7"] %}}
 - name: "{{{ rule_title }}} - Change the Maximum Time Period Between Password Changes"

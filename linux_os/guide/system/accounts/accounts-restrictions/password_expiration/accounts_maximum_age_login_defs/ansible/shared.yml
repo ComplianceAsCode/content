@@ -5,7 +5,76 @@
 # disruption = low
 {{{ ansible_instantiate_variables("var_accounts_maximum_age_login_defs") }}}
 
-{{% if product in [ 'slmicro6', 'sle15', 'sle16' ] %}}
+{{% if product in ['rhel8', 'rhel9', 'rhel10'] %}}
+- name: Set Password Maximum Age Without Raising a Shorter Policy
+  vars:
+    _accounts_maximum_age_line_feed: '
+
+      '
+    _accounts_maximum_age_lines: '{{ (_accounts_maximum_age_read.content | default('''') | b64decode).split(_accounts_maximum_age_line_feed) | select(''match'', ''^\s*PASS_MAX_DAYS'') | list }}'
+    _accounts_maximum_age_token: '{{ (_accounts_maximum_age_lines | first | default('''')) | regex_replace(''^[ \t]*PASS_MAX_DAYS[ \t]*'', '''') | regex_replace(''[ \t\r]+$'', '''') }}'
+    _accounts_maximum_age_value: '{{ (_accounts_maximum_age_token | int(base=16)) if (_accounts_maximum_age_token is match(''^[+]?0[xX]'')) else ((_accounts_maximum_age_token | int(base=8)) if (_accounts_maximum_age_token is match(''^[+]?0[0-7]*$'')) else (_accounts_maximum_age_token | int(base=10))) }}'
+    _accounts_maximum_age_nul: "\0"
+  block:
+  - name: Validate the selected maximum password-age ceiling
+    ansible.builtin.assert:
+      that:
+      - (var_accounts_maximum_age_login_defs | string) is match('^[1-9][0-9]*$')
+      - (var_accounts_maximum_age_login_defs | string) == (var_accounts_maximum_age_login_defs | int | string)
+      - var_accounts_maximum_age_login_defs | int <= 2147483647
+      fail_msg: var_accounts_maximum_age_login_defs must be a positive canonical decimal integer no greater than 2147483647. No password-age file change was made.
+      quiet: true
+  - name: Check whether the maximum password-age configuration file exists
+    ansible.builtin.stat:
+      path: {{{ login_defs_path }}}
+      follow: true
+    register: _accounts_maximum_age_stat
+  - name: Read the current maximum password-age setting
+    ansible.builtin.slurp:
+      src: {{{ login_defs_path }}}
+    register: _accounts_maximum_age_read
+    when: _accounts_maximum_age_stat.stat.exists
+  - name: Reject NUL bytes before interpreting the password-age file
+    ansible.builtin.assert:
+      that:
+      - _accounts_maximum_age_nul not in (_accounts_maximum_age_read.content | default('') | b64decode)
+      fail_msg: A NUL byte was found in {{{ login_defs_path }}}. Native parsing is ambiguous; no file change was made.
+      quiet: true
+  - name: Require one unambiguous active maximum password-age directive
+    ansible.builtin.assert:
+      that:
+      - _accounts_maximum_age_lines | length <= 1
+      fail_msg: Multiple active PASS_MAX_DAYS directives were found in {{{ login_defs_path }}}. Resolve the ambiguity before applying the ceiling; no file change was made.
+      quiet: true
+  - name: Require a supported native maximum password-age value
+    ansible.builtin.assert:
+      that:
+      - (_accounts_maximum_age_lines | length == 0) or ((_accounts_maximum_age_lines | first) is match('^[ \t]*PASS_MAX_DAYS[ \t]+(?:-1|[+]?(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*))[ \t\r]*$'))
+      fail_msg: PASS_MAX_DAYS must contain one native integer token or exact -1. Empty, malformed, inline-comment and unsupported negative values require review; no file change was made.
+      quiet: true
+  - name: Reject maximum password-age values outside the native integer range
+    ansible.builtin.assert:
+      that:
+      - (_accounts_maximum_age_lines | length == 0) or (_accounts_maximum_age_value | int <= 2147483647)
+      fail_msg: PASS_MAX_DAYS exceeds the native integer range (2147483647). It cannot be safely interpreted; no file change was made.
+      quiet: true
+  - name: Preserve the special zero-day password-age policy for manual review
+    ansible.builtin.assert:
+      that:
+      - (_accounts_maximum_age_lines | length == 0) or (_accounts_maximum_age_value | int != 0)
+      fail_msg: PASS_MAX_DAYS resolves to zero, which can force password expiry. Refusing to increase this special policy; no file change was made.
+      quiet: true
+  - name: Set a missing or excessive maximum password age without raising a shorter policy
+    ansible.builtin.lineinfile:
+      path: {{{ login_defs_path }}}
+      regexp: ^[ \t]*PASS_MAX_DAYS(?:[ \t].*|$)
+      line: PASS_MAX_DAYS {{ var_accounts_maximum_age_login_defs }}
+      create: true
+      mode: '0644'
+    when:
+    - (_accounts_maximum_age_lines | length == 0) or (_accounts_maximum_age_value | int == -1) or (_accounts_maximum_age_value | int > var_accounts_maximum_age_login_defs | int)
+
+{{% elif product in [ 'slmicro6', 'sle15', 'sle16' ] %}}
 {{% set accounts_maximum_age_login_defs_cce_identifier = cce_identifiers['cce'] %}}
 {{{
     ansible_login_defs(
