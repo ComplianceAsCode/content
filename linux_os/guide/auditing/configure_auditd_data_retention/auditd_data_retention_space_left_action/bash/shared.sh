@@ -11,4 +11,10 @@ var_auditd_space_left_action="$(echo $var_auditd_space_left_action | cut -d \| -
 
 AUDITCONFIG=/etc/audit/auditd.conf
 
+# auditd allows leading spaces but the macro only matches the key at the start of a line, so
+# remove them first. The macro then replaces every space_left_action line.
+if [ -f "$AUDITCONFIG" ]; then
+    sed -i --follow-symlinks -E 's/^[[:blank:]]+(space_left_action\b)/\1/I' "$AUDITCONFIG"
+fi
+
 {{{ bash_replace_or_append("$AUDITCONFIG", '^space_left_action', "$var_auditd_space_left_action", cce_identifiers=cce_identifiers) }}}
