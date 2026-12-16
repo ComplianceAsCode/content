@@ -46,8 +46,8 @@ ocil: |-
     <tt>rbac.authorization.kubernetes.io/autoupdate</tt> annotation is set to <tt>"false"</tt>.
 
 warnings:
-- general: |-
-    {{{ openshift_filtered_cluster_setting({api_path: jq_filter}) | indent(4) }}}
+  - general: |-
+      {{{ openshift_filtered_cluster_setting({api_path: jq_filter}) | indent(6) }}}
 
 template:
   name: yamlfile_value
@@ -57,7 +57,7 @@ template:
     yamlpath: '[:]'
     entity_check: 'all'
     values:
-    - value: true
-      type: "boolean"
-      operation: "equals"
-      entity_check: "all"
+      - value: true
+        type: "boolean"
+        operation: "equals"
+        entity_check: "all"
