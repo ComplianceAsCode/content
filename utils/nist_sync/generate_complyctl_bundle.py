@@ -257,7 +257,8 @@ def parse_args() -> argparse.Namespace:
         default="cis",
         help=(
             "XCCDF base profile for tailoring (short name without xccdf_org.ssgproject.content_profile_ prefix). "
-            "Must contain all assessment-plan rules. For rhel9 moderate baseline, 'cis' covers all 22 rules. "
+            "Must contain all assessment-plan rules of the selected baseline "
+            "(they are the requirements whose applicability lists that baseline). "
             "(default: cis)"
         ),
     )

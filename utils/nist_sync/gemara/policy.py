@@ -86,6 +86,14 @@ def extract_rules_from_catalog(
     behaves: a ``var=value`` selection applies to every selected rule that uses
     the variable.
 
+    Baseline filtering is per REQUIREMENT, not per control: a requirement
+    belongs to the baseline when its own ``applicability`` lists it. Which
+    control declares a shared requirement is arbitrary (first referencing
+    control wins, and the control files' family files are loaded in filesystem
+    order), so filtering whole controls made the baseline content depend on that
+    order — one low control owning a moderate-shared rule pulled its entire rule
+    set into the moderate baseline.
+
     ``build_data`` supplies the resolved variable values and the rule->variable
     mapping. Without it, values fall back to the raw selector and pairing to
     ``rule.yml`` text only (no build available).
@@ -93,14 +101,10 @@ def extract_rules_from_catalog(
     baseline_key = f"{product}-{baseline}" if (baseline and product) else baseline
 
     def included(ctrl: Dict[str, Any]) -> bool:
-        if ctrl.get("state", "") in ("Deprecated", "Retired"):
-            return False
-        if baseline_key:
-            return any(
-                baseline_key in req.get("applicability", [])
-                for req in ctrl.get("assessment-requirements", [])
-            )
-        return True
+        return ctrl.get("state", "") not in ("Deprecated", "Retired")
+
+    def in_baseline(req: Dict[str, Any]) -> bool:
+        return not baseline_key or baseline_key in req.get("applicability", [])
 
     controls = [ctrl for ctrl in catalog.get("controls", []) if included(ctrl)]
 
@@ -111,6 +115,8 @@ def extract_rules_from_catalog(
     conflicts: Dict[str, List[str]] = {}
     for ctrl in controls:
         for req in ctrl.get("assessment-requirements", []):
+            if not in_baseline(req):
+                continue
             assignment = VARIABLE_TEXT_RE.match(req.get("text", ""))
             if not assignment:
                 continue
@@ -136,6 +142,8 @@ def extract_rules_from_catalog(
     for ctrl in controls:
         ctrl_id = ctrl.get("id", "")
         for req in ctrl.get("assessment-requirements", []):
+            if not in_baseline(req):
+                continue
             rule_id = req.get("id", "")
             if is_placeholder_requirement(rule_id):
                 continue

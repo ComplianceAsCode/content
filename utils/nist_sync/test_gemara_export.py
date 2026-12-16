@@ -496,6 +496,61 @@ def test_bad_profiles_request_destroys_nothing(result: TestResult) -> None:
             )
 
 
+def test_baseline_filter_is_per_requirement(result: TestResult) -> None:
+    """Baseline filtering must not leak a control's other rules.
+
+    A low control that first-owns a rule shared with a moderate control used to
+    pull its entire rule set into the moderate baseline (the filter included any
+    control with one in-baseline requirement). Which control owns a shared
+    requirement is arbitrary — the control files' family files are loaded in
+    filesystem order — so the moderate baseline content differed between
+    checkouts of the same commit (22 vs 164 rules for rhel9).
+    """
+    catalog = {"controls": [
+        # A low control that owns a rule shared with a moderate control.
+        {"id": "ac-3", "state": "Active", "assessment-requirements": [
+            {"id": "r_low_only", "state": "Active",
+             "text": "Rule 'r_low_only' MUST be verified",
+             "applicability": ["rhel9-low"]},
+            # A real rule whose rule.yml references var_audit_backlog_limit.
+            {"id": "grub2_audit_backlog_limit_argument", "state": "Active",
+             "text": "Rule 'grub2_audit_backlog_limit_argument' MUST be verified",
+             "applicability": ["rhel9-low", "rhel9-moderate"]},
+        ]},
+        # A moderate control whose rules are all declared elsewhere.
+        {"id": "sc-4", "state": "Active", "assessment-requirements": [
+            {"id": "sc-4-shared-requirements", "state": "Active",
+             "text": "The requirements for this control are declared by other controls",
+             "applicability": ["rhel9-moderate"]},
+            {"id": "sc-4-var", "state": "Active",
+             "text": "Variable 'var_audit_backlog_limit' is set to '8192'",
+             "applicability": ["rhel9-moderate"]},
+        ]},
+        # A deprecated control must never contribute.
+        {"id": "old-1", "state": "Retired", "assessment-requirements": [
+            {"id": "r_retired", "state": "Active",
+             "text": "Rule 'r_retired' MUST be verified",
+             "applicability": ["rhel9-moderate"]},
+        ]},
+    ]}
+    moderate = {r[0] for r in extract_rules_from_catalog(catalog, baseline="moderate", product="rhel9")}
+    low = {r[0] for r in extract_rules_from_catalog(catalog, baseline="low", product="rhel9")}
+    result.check(moderate == {"grub2_audit_backlog_limit_argument"},
+                 "moderate is exactly the moderate-tagged requirement, not the owner's other rules",
+                 f"moderate={moderate}")
+    result.check(low == {"r_low_only", "grub2_audit_backlog_limit_argument"},
+                 "low keeps the control's own rules and the shared one",
+                 f"low={low}")
+
+    # A moderate-tagged variable reaches the in-baseline rule that uses it,
+    # and a low-only rule does not receive it at moderate (it is not extracted).
+    with_var = extract_rules_from_catalog(catalog, baseline="moderate", product="rhel9")
+    params = dict(with_var[0][2]) if with_var else {}
+    result.check(params.get("var_audit_backlog_limit") == "8192",
+                 "a baseline-tagged variable reaches the in-baseline rule",
+                 f"params={params}")
+
+
 def test_rule_variable_mapping_lifecycle(result: TestResult) -> None:
     """ensure_rule_variable_mapping: no-op when unbuilt, regenerate when stale.
 
@@ -1392,6 +1447,7 @@ def main() -> None:
     test_unloadable_control_file_fails_loudly(validation_result)
     test_bad_profiles_request_destroys_nothing(validation_result)
     test_rule_variable_mapping_lifecycle(validation_result)
+    test_baseline_filter_is_per_requirement(validation_result)
     test_staging_consistency(validation_result)
     all_passed += len(validation_result.passed)
     all_failed += len(validation_result.failed)
