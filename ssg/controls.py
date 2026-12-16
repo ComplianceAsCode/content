@@ -442,7 +442,7 @@ class Policy(ssg.entities.common.XCCDFEntity):
             nonexisting_rules = set(c.selected) - existing_rules
             if nonexisting_rules:
                 msg = "Control %s:%s contains nonexisting rule(s) %s" % (
-                    self.id, c.id, ", ".join(nonexisting_rules))
+                    self.id, c.id, ", ".join(sorted(nonexisting_rules)))
                 raise ValueError(msg)
 
     def check_levels_validity(self):
@@ -479,10 +479,17 @@ class Policy(ssg.entities.common.XCCDFEntity):
             known_rules (set): A set of known rule identifiers.
         """
         for c in self.controls:
-            selections = set(c.selected).intersection(known_rules)
-            c.selected = list(selections)
-            unselections = set(c.unselected).intersection(known_rules)
-            c.unselected = list(unselections)
+            # Filter and de-duplicate keeping the declaration order: rebuilding
+            # the lists from a set made their order change between build runs
+            # (string hash randomization), and control files do list the same
+            # rule twice at times (e.g. ism_o 0582 lists auditd_log_format
+            # twice), which the set silently collapsed.
+            c.selected = list(
+                dict.fromkeys(s for s in c.selected if s in known_rules)
+            )
+            c.unselected = list(
+                dict.fromkeys(s for s in c.unselected if s in known_rules)
+            )
 
     def _create_control_from_subtree(self, subtree):
         """
@@ -618,7 +625,10 @@ class Policy(ssg.entities.common.XCCDFEntity):
                   specified subdirectory.
         """
         controls_tree = yaml_contents.get("controls", list())
-        files = os.listdir(self.controls_dir)
+        # Sorted so the controls' order — and everything derived from it, e.g.
+        # which control first declares a rule shared by several controls — is
+        # the same on every checkout instead of the directory listing order.
+        files = sorted(os.listdir(self.controls_dir))
         for file in files:
             trees = self._parse_file_into_control_trees(self.controls_dir, file)
             controls_tree.extend(trees)

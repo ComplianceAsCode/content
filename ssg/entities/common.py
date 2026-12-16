@@ -424,9 +424,18 @@ class SelectionHandler(object):
                     del self.refine_rules[rule[1:]]
 
     def update_with(self, rhs):
-        extended_selects = set(rhs.selected)
-        extra_selections = extended_selects.difference(set(self.selected))
-        self.selected.extend(list(extra_selections))
+        # Keep rhs's order and skip what is already present instead of going
+        # through a set: set iteration order for strings varies between
+        # processes (hash randomization), which made the merged selection order
+        # different on every build. dict.fromkeys also collapses duplicates
+        # within rhs, which the previous set-based difference did too — control
+        # files do list the same rule twice at times (e.g. ism_o 0582 lists
+        # auditd_log_format twice).
+        known = set(self.selected)
+        extra_selections = [
+            s for s in dict.fromkeys(rhs.selected) if s not in known
+        ]
+        self.selected.extend(extra_selections)
 
         updated_variables = dict(rhs.variables)
         updated_variables.update(self.variables)
