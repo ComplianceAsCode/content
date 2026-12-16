@@ -7,6 +7,8 @@ documentation_complete: true
 {{% endif -%}}
 {{% if 'ol10' in product -%}}
 {{% set kdump_package = 'kdump-utils' -%}}
+{{% elif 'suse' in families %}}
+{{% set kdump_package = 'kdump' -%}}
 {{% else -%}}
 {{% set kdump_package = 'kexec-tools' -%}}
 {{% endif -%}}
