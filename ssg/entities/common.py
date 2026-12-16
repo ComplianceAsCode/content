@@ -448,7 +448,7 @@ class Templatable(object):
     input.
     """
 
-    KEYS = dict(
+    KEYS: Dict[str, Callable[[], Optional[Any]]] = dict(
         template=lambda: None,
     )
 
