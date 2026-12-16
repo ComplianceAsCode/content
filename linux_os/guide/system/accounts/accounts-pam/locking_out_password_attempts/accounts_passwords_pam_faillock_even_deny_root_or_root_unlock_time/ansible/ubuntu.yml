@@ -53,6 +53,12 @@
     root_faillock_config.content | default('') | b64decode
     is not search('(?m)^[ \t]*even_deny_root[ \t]*(?:#.*)?$')
 
+- name: "{{{ rule_title }}} - Set root timeouts that aren't a single number to the minimum"
+  ansible.builtin.replace:
+    path: "{{{ pam_faillock_conf_path }}}"
+    regexp: '^([ \t]*root_unlock_time)\b(?![ \t]*=[ \t]*[0-9]+[ \t]*(?:#.*)?$)[^#\n]*?([ \t]*(?:#.*)?)$'
+    replace: '\g<1> = {{ var_accounts_passwords_pam_faillock_root_unlock_time }}\g<2>'
+
 - name: "{{{ rule_title }}} - Raise short root timeouts to the minimum"
   ansible.builtin.replace:
     path: "{{{ pam_faillock_conf_path }}}"
@@ -60,5 +66,5 @@
     replace: '\g<1>{{ var_accounts_passwords_pam_faillock_root_unlock_time }}\g<2>'
   loop: >-
     {{ root_faillock_config.content | default('') | b64decode |
-       regex_findall('(?m)^[ \t]*root_unlock_time[ \t]*=[ \t]*([0-9]+|never)[ \t]*(?:#.*)?$') | unique }}
-  when: item == 'never' or item | int < var_accounts_passwords_pam_faillock_root_unlock_time | int
+       regex_findall('(?m)^[ \t]*root_unlock_time[ \t]*=[ \t]*([0-9]+)[ \t]*(?:#.*)?$') | unique }}
+  when: item | int < var_accounts_passwords_pam_faillock_root_unlock_time | int

@@ -13,10 +13,14 @@ if [ ! -e "$faillock_conf" ] || ! grep -Eq '^[[:blank:]]*even_deny_root[[:blank:
     echo 'even_deny_root' >> "$faillock_conf"
 fi
 
-# Preserve longer timeouts and comments, including on repeated settings.
+# Set each root_unlock_time whose value isn't a single number, such as an empty value, never
+# or extra words, to the minimum. Keep comments.
 minimum="$var_accounts_passwords_pam_faillock_root_unlock_time"
+sed -Ei --follow-symlinks "/^[[:blank:]]*root_unlock_time\b/{/^[[:blank:]]*root_unlock_time[[:blank:]]*=[[:blank:]]*[0-9]+[[:blank:]]*(#.*)?$/!s/^([[:blank:]]*root_unlock_time)([^#]*[^#[:blank:]])?([[:blank:]]*(#.*)?)$/\1 = $minimum\3/}" "$faillock_conf"
+
+# Raise short timeouts. Preserve longer ones and comments, including on repeated settings.
 while read -r value; do
-    if [[ "$value" == never ]] || (( 10#$value < minimum )); then
+    if (( 10#$value < minimum )); then
         sed -Ei --follow-symlinks "s/^([[:blank:]]*root_unlock_time[[:blank:]]*=[[:blank:]]*)$value([[:blank:]]*(#.*)?)$/\1$minimum\2/" "$faillock_conf"
     fi
-done < <(sed -nE 's/^[[:blank:]]*root_unlock_time[[:blank:]]*=[[:blank:]]*([0-9]+|never)[[:blank:]]*(#.*)?$/\1/p' "$faillock_conf")
+done < <(sed -nE 's/^[[:blank:]]*root_unlock_time[[:blank:]]*=[[:blank:]]*([0-9]+)[[:blank:]]*(#.*)?$/\1/p' "$faillock_conf")
