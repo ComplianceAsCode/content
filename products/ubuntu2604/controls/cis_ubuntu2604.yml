@@ -2437,6 +2437,10 @@ controls:
           - auditd_data_retention_space_left_action
           - auditd_data_retention_admin_space_left_action
       status: automated
+      notes: |-
+          auditd 4.1 in Ubuntu 26.04 won't start with space_left_action set to
+          halt and logs that the option is deprecated, so the profile allows
+          only email, exec and single.
     - id: 6.2.4.1
       title: Ensure audit log files mode is configured (Automated)
       levels:
