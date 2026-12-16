@@ -17,7 +17,9 @@
     <ind:filepath>/etc/audit/auditd.conf</ind:filepath>
     <!-- Allow only space (exactly) as delimiter: https://fedorahosted.org/audit/browser/trunk/src/auditd-config.c#L426 -->
     <!-- Require at least one space before and after the equal sign -->
-    <ind:pattern operation="pattern match">^[ ]*space_left_action[ ]+=[ ]+(\S+)[ ]*$</ind:pattern>
+    <!-- Capture the action. auditd ignores words after it, but exec needs an absolute script
+         path next. -->
+    <ind:pattern operation="pattern match">^[ ]*space_left_action[ ]+=[ ]+((?i:exec)(?=[ ]+/)|(?!(?i:exec)(?:[ ]|$))\S+)(?:[ ]+\S+)*[ ]*$</ind:pattern>
     <ind:instance datatype="int">1</ind:instance>
   </ind:textfilecontent54_object>
 
@@ -26,10 +28,11 @@
   </ind:textfilecontent54_state>
 
   <local_variable datatype="string" id="var_auditd_space_left_action_regex" version="1"
-  comment="Build regex to be case insensitive">
+  comment="Build a case-insensitive regex that matches the whole action">
     <concat>
-      <literal_component>(?i)</literal_component>
+      <literal_component>(?i)^(?:</literal_component>
       <variable_component var_ref="var_auditd_space_left_action"/>
+      <literal_component>)$</literal_component>
     </concat>
   </local_variable>
 
