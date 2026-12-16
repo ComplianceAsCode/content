@@ -1,0 +1,115 @@
+# platform = multi_platform_all
+# reboot = false
+# strategy = configure
+# complexity = low
+# disruption = low
+
+- name: "{{{ rule_title }}} - Inspect the daemon configuration"
+  ansible.builtin.stat:
+    path: /etc/usbguard/usbguard-daemon.conf
+    follow: true
+  register: usbguard_auditbackend_stat
+
+# The package owns the complete daemon configuration. Do not manufacture a
+# partial file when the package or its configuration has been removed.
+- name: "{{{ rule_title }}} - Configure an existing daemon configuration"
+  when: usbguard_auditbackend_stat.stat.exists
+  vars:
+    usbguard_auditbackend_line_pattern: '(?m)^[ \t\f\v\r]*AuditBackend[ \t\f\v\r]*=[^\n]*'
+    usbguard_auditbackend_full_line_pattern: '(?m)^[ \t\f\v\r]*AuditBackend[ \t\f\v\r]*=[^\n]*(?:\n|$)'
+    usbguard_auditbackend_compliant_pattern: '^[ \t\f\v\r]*AuditBackend[ \t\f\v\r]*=[ \t\f\v\r]*LinuxAudit[ \t\f\v\r]*$'
+    usbguard_auditbackend_lf: "\n"
+    usbguard_auditbackend_crlf: "\r\n"
+  block:
+    - name: "{{{ rule_title }}} - Require a regular daemon configuration"
+      ansible.builtin.assert:
+        that: usbguard_auditbackend_stat.stat.isreg
+        fail_msg: USBGuard daemon configuration must resolve to a regular file.
+
+    - name: "{{{ rule_title }}} - Read the daemon configuration"
+      ansible.builtin.slurp:
+        src: /etc/usbguard/usbguard-daemon.conf
+      register: usbguard_auditbackend_slurp
+
+    # The OVAL check requires canonical spelling and no CR on this managed line.
+    # Preserve unrelated lines and suppress activation for formatting-only changes.
+    - name: "{{{ rule_title }}} - Prepare one active audit backend"
+      ansible.builtin.set_fact:
+        usbguard_auditbackend_original: "{{ usbguard_auditbackend_slurp.content | b64decode }}"
+        usbguard_auditbackend_backend_change: >-
+          {%- set matches = (usbguard_auditbackend_slurp.content | b64decode) |
+             regex_findall(usbguard_auditbackend_line_pattern) -%}
+          {{ not (matches | length == 1 and matches[0] is match(usbguard_auditbackend_compliant_pattern)) }}
+        usbguard_auditbackend_content: >-
+          {%- set original = usbguard_auditbackend_slurp.content | b64decode -%}
+          {%- set pattern = usbguard_auditbackend_line_pattern -%}
+          {%- set matches = original | regex_findall(pattern) -%}
+          {%- if matches | length == 1 -%}
+          {{ original | regex_replace(pattern, 'AuditBackend=LinuxAudit') }}
+          {%- else -%}
+          {%- set remaining = original | regex_replace(usbguard_auditbackend_full_line_pattern, '') -%}
+          {%- set newline = usbguard_auditbackend_crlf if usbguard_auditbackend_crlf in original else usbguard_auditbackend_lf -%}
+          {{ remaining ~ (newline if remaining and not remaining.endswith(usbguard_auditbackend_lf) else '') ~
+             'AuditBackend=LinuxAudit' ~ (usbguard_auditbackend_lf if not original or original.endswith(usbguard_auditbackend_lf) else '') }}
+          {%- endif -%}
+
+    # A local query is required: the playbook generator hoists service_facts.
+    - name: "{{{ rule_title }}} - Inspect the current service state"
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - --property=ActiveState
+          - --property=SubState
+          - --property=UnitFileState
+          - usbguard.service
+      register: usbguard_auditbackend_service
+      changed_when: false
+      when:
+        - not ansible_check_mode
+        - usbguard_auditbackend_content != usbguard_auditbackend_original
+        - usbguard_auditbackend_backend_change | bool
+
+    - name: "{{{ rule_title }}} - Write and activate the audit backend"
+      block:
+        - name: "{{{ rule_title }}} - Write the daemon configuration atomically"
+          ansible.builtin.copy:
+            dest: /etc/usbguard/usbguard-daemon.conf
+            content: "{{ usbguard_auditbackend_content }}"
+            follow: true
+            mode: "{{ usbguard_auditbackend_stat.stat.mode }}"
+            owner: "{{ usbguard_auditbackend_stat.stat.uid }}"
+            group: "{{ usbguard_auditbackend_stat.stat.gid }}"
+          register: usbguard_auditbackend_write
+
+        # try-restart also preserves a service stopped after facts were collected.
+        # USBGuard does not reload AuditBackend on SIGHUP.
+        - name: "{{{ rule_title }}} - Restart only a running unmasked daemon"
+          ansible.builtin.command:
+            argv:
+              - systemctl
+              - try-restart
+              - usbguard.service
+          changed_when: true
+          when:
+            - not ansible_check_mode
+            - usbguard_auditbackend_write is changed
+            - usbguard_auditbackend_content != usbguard_auditbackend_original
+            - usbguard_auditbackend_backend_change | bool
+            - "'ActiveState=active' in usbguard_auditbackend_service.stdout_lines"
+            - "'SubState=running' in usbguard_auditbackend_service.stdout_lines"
+            - "'UnitFileState=masked' not in usbguard_auditbackend_service.stdout_lines"
+            - "'UnitFileState=masked-runtime' not in usbguard_auditbackend_service.stdout_lines"
+      rescue:
+        - name: "{{{ rule_title }}} - Restore the previous daemon configuration"
+          ansible.builtin.copy:
+            dest: /etc/usbguard/usbguard-daemon.conf
+            content: "{{ usbguard_auditbackend_original }}"
+            follow: true
+            mode: "{{ usbguard_auditbackend_stat.stat.mode }}"
+            owner: "{{ usbguard_auditbackend_stat.stat.uid }}"
+            group: "{{ usbguard_auditbackend_stat.stat.gid }}"
+
+        - name: "{{{ rule_title }}} - Report unsuccessful activation"
+          ansible.builtin.fail:
+            msg: USBGuard configuration or activation failed; the previous daemon configuration was restored.
