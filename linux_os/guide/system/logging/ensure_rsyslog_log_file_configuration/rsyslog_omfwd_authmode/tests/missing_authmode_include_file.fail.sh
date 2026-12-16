@@ -1,9 +1,7 @@
 #!/bin/bash
-# packages = rsyslog,rsyslog-openssl,openssl{{% if product == "rhel10" %}},python3{{% endif %}}
 # variables = rsyslog_remote_loghost_address=remote.system.com
 
-. "$SHARED/rsyslog_omfwd.sh"
-setup_rsyslog_omfwd_fixture tls || exit 1
+{{{ setup_rsyslog_remote_tls() }}}
 
 cat >> $RSYSLOG_D_CONF <<EOF
 action(type="omfwd"
@@ -11,5 +9,6 @@ action(type="omfwd"
        Target="remote.system.com"
        port="6514"
        StreamDriver="ossl"
-       StreamDriverMode="1" StreamDriverPermittedPeers="remote.system.com")
+       StreamDriverMode="1"
+       tls="on")
 EOF
