@@ -1,0 +1,42 @@
+documentation_complete: true
+
+title: 'Ensure access to all log files under /var/log has been configured'
+
+description: |-
+    Log files under /var/log contain records from many services, including
+    services that do not write their logs through rsyslog.
+    Every regular file under /var/log must be mode 0640 or more restrictive.
+    Run the following command and verify that no file is listed:
+
+    $ sudo find /var/log -type f -perm /0137
+
+    To correct a listed file, run:
+
+    $ sudo chmod u-x,g-wx,o-rwx <i>LOGFILE</i>
+
+rationale: |-
+    Log files can contain sensitive operational and authentication data.
+    Permissions looser than 0640 allow users who are not the owner or the
+    owning group to read or modify those records.
+
+identifiers:
+    cce@rhel9: CCE-87010-5
+    cce@rhel10: CCE-87819-9
+
+severity: medium
+
+ocil_clause: 'any regular file under /var/log is more permissive than 0640'
+
+ocil: |-
+    Run the following command:
+    $ sudo find /var/log -type f -perm /0137
+    No file should be listed.
+
+template:
+    name: file_permissions
+    vars:
+        filepath: /var/log/
+        file_regex: '.*'
+        filemode: '0640'
+        recursive: 'true'
+        allow_stricter_permissions: 'true'

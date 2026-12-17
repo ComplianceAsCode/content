@@ -2540,11 +2540,16 @@ controls:
           - l1_server
           - l1_workstation
       status: automated
-      notes: It is not harmful to run these rules even if rsyslog is not installed or active.
+      notes: |-
+          It is not harmful to run these rules even if rsyslog is not installed or active.
+          rsyslog_files_* covers files named in the rsyslog configuration.
+          file_permissions_all_logfiles covers every regular file under /var/log.
+          Owner and group exceptions for journal, utmp, and SSSD logs are not covered here.
       rules:
           - rsyslog_files_groupownership
           - rsyslog_files_ownership
           - rsyslog_files_permissions
+          - file_permissions_all_logfiles
 
     - id: 6.3.1.1
       title: Ensure auditd packages are installed (Automated)
