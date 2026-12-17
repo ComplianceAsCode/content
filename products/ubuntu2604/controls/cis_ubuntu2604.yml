@@ -2314,6 +2314,35 @@ controls:
           - l1_server
           - l1_workstation
       status: manual
+    - id: 6.1.2.8
+      title: Ensure rsyslog-gnutls is installed (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - package_rsyslog-gnutls_installed
+      status: automated
+    - id: 6.1.2.9
+      title: Ensure rsyslog forwarding uses gtls (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - rsyslog_omfwd_streamdriver
+      status: automated
+      notes: |-
+          The rule requires every omfwd action to set StreamDriver to gtls or
+          ossl, which the benchmark's description also accepts. The benchmark's
+          audit passes when any uncommented line sets gtls, including a global
+          default driver, so the rule is stricter.
+    - id: 6.1.2.10
+      title: Ensure rsyslog CA certificates are configured (Manual)
+      levels:
+          - l2_server
+          - l2_workstation
+      related_rules:
+          - rsyslog_remote_tls_cacert
+      status: manual
     - id: 6.1.3.1
       title: Ensure access to all logfiles has been configured (Automated)
       levels:
