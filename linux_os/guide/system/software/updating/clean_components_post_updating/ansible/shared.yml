@@ -1,4 +1,4 @@
-# platform = multi_platform_rhel,multi_platform_fedora,multi_platform_ol,multi_platform_rhv,multi_platform_sle,multi_platform_slmicro,multi_platform_almalinux
+# platform = multi_platform_almalinux,multi_platform_fedora,multi_platform_ol,multi_platform_rhel,multi_platform_rhv,multi_platform_sle,multi_platform_slmicro,multi_platform_ubuntu
 # reboot = false
 # strategy = restrict
 # complexity = low
@@ -13,16 +13,33 @@
     value: true
     create: False
 {{% elif 'ubuntu' in product %}}
-- name: "{{{ rule_title }}} - Ensure Apt Removes Previous Package Versions"
+- name: "{{{ rule_title }}} - Find APT Configuration Drop-in Files"
+  ansible.builtin.find:
+    paths: /etc/apt/apt.conf.d
+    excludes:
+      - 50unattended-upgrades
+    file_type: file
+  register: apt_conf_d_files
+
+- name: "{{{ rule_title }}} - Comment Out Conflicting APT Drop-in Directives"
+  ansible.builtin.replace:
+    path: "{{ item.path }}"
+    regexp: '(?im)^(\s*Unattended-Upgrade::Remove-Unused-(?:Dependencies|Kernel-Packages)(?:=|\s+).*)$'
+    replace: '// \1'
+  loop: "{{ apt_conf_d_files.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: "{{{ rule_title }}} - Ensure APT Removes Previous Package Versions"
   ansible.builtin.lineinfile:
-    dest: /etc/apt/apt.conf.d/50unattended-upgrades
-    regexp: ^(\/\/)?\\s*{{ item }}.*$
+    path: /etc/apt/apt.conf.d/50unattended-upgrades
+    regexp: '(?i)^\s*(?://|#)?\s*{{ item }}(?![-\w]).*$'
     line: '{{ item }} "true";'
     create: true
-    mode: 0644
-  with_items:
-  - Unattended-Upgrade::Remove-Unused-Dependencies
-  - Unattended-Upgrade::Remove-Unused-Kernel-Packages
+    mode: '0644'
+  loop:
+    - Unattended-Upgrade::Remove-Unused-Dependencies
+    - Unattended-Upgrade::Remove-Unused-Kernel-Packages
 {{% else %}}
 - name: "{{{ rule_title }}} - Ensure {{{ pkg_manager | upper }}} Removes Previous Package Versions"
   ansible.builtin.lineinfile:
