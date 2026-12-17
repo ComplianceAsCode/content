@@ -2445,6 +2445,322 @@ controls:
           auditd 4.1 in Ubuntu 26.04 won't start with space_left_action set to
           halt and logs that the option is deprecated, so the profile allows
           only email, exec and single.
+    - id: 6.2.3.1
+      title: Ensure modification of the /etc/sudoers file is collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_sysadmin_actions
+      status: automated
+    - id: 6.2.3.2
+      title: Ensure actions as another user are always logged (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_suid_auid_privilege_function
+      status: automated
+    - id: 6.2.3.3
+      title: Ensure events that modify the sudo log file are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_sudo_log_events
+      status: automated
+    - id: 6.2.3.4
+      title: Ensure events that modify date and time information are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_time_adjtimex
+          - audit_rules_time_clock_settime
+          - audit_rules_time_settimeofday
+          - audit_rules_time_watch_localtime
+      status: automated
+    - id: 6.2.3.5
+      title: Ensure events that modify sethostname and setdomainname are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_networkconfig_modification_sethostname
+          - audit_rules_networkconfig_modification_setdomainname
+      status: automated
+    - id: 6.2.3.6
+      title: Ensure events that modify /etc/issue and /etc/issue.net are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_networkconfig_modification_etc_issue
+          - audit_rules_networkconfig_modification_etc_issue_net
+      status: automated
+    - id: 6.2.3.7
+      title: Ensure events that modify /etc/hosts and /etc/hostname are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_networkconfig_modification_etc_hosts
+          - audit_rules_networkconfig_modification_hostname_file
+      status: automated
+    - id: 6.2.3.8
+      title: Ensure events that modify the system's network environment are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_networkconfig_modification
+      status: automated
+    - id: 6.2.3.9
+      title: Ensure events that modify /etc/NetworkManager directory are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_networkconfig_modification_networkmanager
+      status: automated
+    - id: 6.2.3.10
+      title: Ensure use of privileged commands are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_privileged_commands
+      status: automated
+    - id: 6.2.3.11
+      title: Ensure unsuccessful file access attempts are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_unsuccessful_file_modification_creat
+          - audit_rules_unsuccessful_file_modification_ftruncate
+          - audit_rules_unsuccessful_file_modification_open
+          - audit_rules_unsuccessful_file_modification_openat
+          - audit_rules_unsuccessful_file_modification_truncate
+      status: automated
+    - id: 6.2.3.12
+      title: Ensure events that modify /etc/group information are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_usergroup_modification_group
+      status: automated
+    - id: 6.2.3.13
+      title: Ensure events that modify /etc/passwd information are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_usergroup_modification_passwd
+      status: automated
+    - id: 6.2.3.14
+      title: Ensure events that modify /etc/shadow and /etc/gshadow are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_usergroup_modification_shadow
+          - audit_rules_usergroup_modification_gshadow
+      status: automated
+    - id: 6.2.3.15
+      title: Ensure events that modify /etc/security/opasswd are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_usergroup_modification_opasswd
+      status: automated
+    - id: 6.2.3.16
+      title: Ensure events that modify /etc/nsswitch.conf file are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_usergroup_modification_nsswitch_conf
+      status: automated
+    - id: 6.2.3.17
+      title: Ensure events that modify /etc/pam.conf and /etc/pam.d/ information are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_usergroup_modification_pam_conf
+          - audit_rules_usergroup_modification_pamd
+      status: automated
+    - id: 6.2.3.18
+      title: Ensure discretionary access control permission modification events chmod,fchmod,fchmodat,fchmodat2 are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_dac_modification_chmod
+          - audit_rules_dac_modification_fchmod
+          - audit_rules_dac_modification_fchmodat
+          - audit_rules_dac_modification_fchmodat2
+      status: automated
+    - id: 6.2.3.19
+      title: Ensure discretionary access control permission modification events chown,fchown,lchown,fchownat are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_dac_modification_chown
+          - audit_rules_dac_modification_fchown
+          - audit_rules_dac_modification_lchown
+          - audit_rules_dac_modification_fchownat
+      status: automated
+    - id: 6.2.3.20
+      title: Ensure discretionary access control permission modification events setxattr,lsetxattr,fsetxattr,removexattr,lremovexattr,fremovexattr collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_dac_modification_setxattr
+          - audit_rules_dac_modification_lsetxattr
+          - audit_rules_dac_modification_fsetxattr
+          - audit_rules_dac_modification_removexattr
+          - audit_rules_dac_modification_lremovexattr
+          - audit_rules_dac_modification_fremovexattr
+      status: automated
+    - id: 6.2.3.21
+      title: Ensure successful file system mounts are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_media_export
+      status: automated
+    - id: 6.2.3.22
+      title: Ensure session initiation information is collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_session_events
+      status: automated
+    - id: 6.2.3.23
+      title: Ensure login and logout events are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - var_accounts_passwords_pam_faillock_dir=run
+          - audit_rules_login_events_faillock
+          - audit_rules_login_events_lastlog
+      status: automated
+    - id: 6.2.3.24
+      title: Ensure unlink file deletion events by users are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_file_deletion_events_unlink
+          - audit_rules_file_deletion_events_unlinkat
+      status: automated
+    - id: 6.2.3.25
+      title: Ensure rename file deletion events by users are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_file_deletion_events_rename
+          - audit_rules_file_deletion_events_renameat
+          - audit_rules_file_deletion_events_renameat2
+      status: automated
+    - id: 6.2.3.26
+      title: Ensure events that modify the system's Mandatory Access Controls are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_mac_modification_etc_apparmor
+          - audit_rules_mac_modification_etc_apparmor_d
+      status: automated
+    - id: 6.2.3.27
+      title: Ensure successful and unsuccessful attempts to use the chcon command are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_execution_chcon
+      status: automated
+    - id: 6.2.3.28
+      title: Ensure successful and unsuccessful attempts to use the setfacl command are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_execution_setfacl
+      status: automated
+    - id: 6.2.3.29
+      title: Ensure successful and unsuccessful attempts to use the chacl command are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_execution_chacl
+      status: automated
+    - id: 6.2.3.30
+      title: Ensure successful and unsuccessful attempts to use the usermod command are collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_privileged_commands_usermod
+      status: automated
+    - id: 6.2.3.31
+      title: Ensure kernel module loading unloading and modification is collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_privileged_commands_kmod
+      status: automated
+    - id: 6.2.3.32
+      title: Ensure kernel "init_module" and "finit_module" loading unloading and modification is collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_kernel_module_loading_init
+          - audit_rules_kernel_module_loading_finit
+      status: automated
+    - id: 6.2.3.33
+      title: Ensure kernel "delete_module" loading unloading and modification is collected (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_kernel_module_loading_delete
+      status: automated
+    - id: 6.2.3.34
+      title: Ensure the audit configuration is loaded regardless of errors (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_continue_loading
+      status: automated
+    - id: 6.2.3.35
+      title: Ensure the audit configuration is immutable (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - audit_rules_immutable
+      status: automated
+    - id: 6.2.3.36
+      title: Ensure the running and on disk configuration is the same (Manual)
+      levels:
+          - l2_server
+          - l2_workstation
+      status: manual
     - id: 6.2.4.1
       title: Ensure audit log files mode is configured (Automated)
       levels:
