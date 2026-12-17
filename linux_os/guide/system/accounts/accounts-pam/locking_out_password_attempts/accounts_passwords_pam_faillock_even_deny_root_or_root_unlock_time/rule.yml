@@ -3,6 +3,14 @@ documentation_complete: true
 title: Ensure Root Account Lockout on Failed Password Attempts
 
 description: >-
+    {{%- if 'ubuntu' in product %}}
+    Enable <tt>pam_faillock.so</tt> with <tt>pam-auth-update</tt>. In
+    <tt>{{{ pam_faillock_conf_path }}}</tt>, set <tt>even_deny_root</tt> to use
+    the general <tt>unlock_time</tt> for root, or set <tt>root_unlock_time</tt>
+    explicitly. Every explicit root timeout must be at least
+    <tt>{{{ xccdf_value("var_accounts_passwords_pam_faillock_root_unlock_time") }}}</tt>
+    seconds, even when <tt>even_deny_root</tt> is present.
+    {{%- else %}}
     This rule configures the system to include the <tt>root</tt> account in the
     account lockout policy using <tt>pam_faillock.so</tt>. The system must have
     either the <tt>even_deny_root</tt> option enabled or <tt>root_unlock_time</tt>
@@ -13,6 +21,7 @@ description: >-
     defined to work as expected. In order to avoid errors when manually editing these files, it is
     recommended to use the appropriate tools, such as <tt>authselect</tt> or <tt>authconfig</tt>,
     depending on the OS version.
+    {{%- endif %}}
 
 rationale: >-
     By limiting the number of failed logon attempts, the risk of unauthorized system access via
@@ -29,9 +38,24 @@ identifiers:
 
 platform: package[pam]
 
-ocil_clause: 'neither "even_deny_root" is set nor "root_unlock_time" is set to {{{ xccdf_value("var_accounts_passwords_pam_faillock_root_unlock_time") }}} or greater'
+ocil_clause: >-
+    {{%- if 'ubuntu' in product %}}
+    root is exempt from lockout or an explicit root timeout is below the minimum
+    {{%- else %}}
+    neither "even_deny_root" is set nor "root_unlock_time" is set to {{{ xccdf_value("var_accounts_passwords_pam_faillock_root_unlock_time") }}} or greater
+    {{%- endif %}}
 
 ocil: >-
+    {{%- if 'ubuntu' in product %}}
+    Verify that <tt>pam_faillock.so</tt> is enabled in <tt>/etc/pam.d/common-auth</tt>
+    and <tt>/etc/pam.d/common-account</tt>. Check the settings with
+    <pre>$ grep -E '^[[:blank:]]*(even_deny_root|root_unlock_time)\b' {{{ pam_faillock_conf_path }}}
+
+    $ grep -E '^[[:blank:]]*auth.*pam_faillock\.so' /etc/pam.d/common-auth</pre>
+    The configuration file must contain <tt>even_deny_root</tt> or <tt>root_unlock_time</tt>.
+    Check that each <tt>root_unlock_time</tt> in either file is at least
+    <tt>{{{ xccdf_value("var_accounts_passwords_pam_faillock_root_unlock_time") }}}</tt> seconds.
+    {{%- else %}}
     Verify {{{ full_name }}} is configured to include the root account in the account lockout
     policy with the command:
 
@@ -42,9 +66,15 @@ ocil: >-
     or:
     <pre>root_unlock_time = &lt;value&gt;</pre>
     where <tt>&lt;value&gt;</tt> is <tt>{{{ xccdf_value("var_accounts_passwords_pam_faillock_root_unlock_time") }}}</tt> or greater.
+    {{%- endif %}}
 
 warnings:
     - general: >-
+        {{%- if 'ubuntu' in product %}}
+        Keep root lockout settings in <tt>{{{ pam_faillock_conf_path }}}</tt>.
+        Review overrides in <tt>/usr/share/pam-configs/</tt> before running
+        <tt>pam-auth-update</tt>. It preserves locally edited PAM files.
+        {{%- else %}}
         If the system relies on <tt>authselect</tt> tool to manage PAM settings, the remediation
         will also use <tt>authselect</tt> tool. However, if any manual modification was made in
         PAM files, the <tt>authselect</tt> integrity check will fail and the remediation will be
@@ -52,3 +82,4 @@ warnings:
         be shown in the remediation report.
         If the system supports the <tt>{{{ pam_faillock_conf_path }}}</tt> file, the pam_faillock
         parameters should be defined in <tt>faillock.conf</tt> file.
+        {{%- endif %}}
