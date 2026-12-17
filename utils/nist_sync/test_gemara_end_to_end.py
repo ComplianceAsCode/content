@@ -94,6 +94,49 @@ _REMEDIATION_MARKER = re.compile(
     r"\s+([A-Za-z0-9_]+)\)"
 )
 
+# A rule refinement in a resolved profile: rule.role=unscored, rule.severity=info.
+_REFINEMENT_RE = re.compile(
+    r"^(?P<rule>[A-Za-z0-9_.-]+)\.(?P<attr>[A-Za-z]+)=(?P<value>.+)$"
+)
+
+# Parsed data streams, keyed by (build_dir, product): profile -> refinements.
+_DS_REFINEMENTS: Dict[Tuple[str, str], Dict[str, Dict[Tuple[str, str], str]]] = {}
+
+
+def _ds_profile_refinements(
+    build_dir: Path, product: str
+) -> Dict[str, Dict[Tuple[str, str], str]]:
+    """Profile refinements from the built data stream: name -> {(rule, attr): value}.
+
+    The tailoring the OpenSCAP provider generates extends the profile in the
+    data stream, so these refine-rule elements are what makes a profile's
+    rule.role=... / rule.severity=... selections take effect in a scan.
+    """
+    key = (str(build_dir), product)
+    if key not in _DS_REFINEMENTS:
+        found: Dict[str, Dict[Tuple[str, str], str]] = {}
+        ds = build_dir / f"ssg-{product}-ds.xml"
+        if ds.exists():
+            text = ds.read_text(encoding="utf-8", errors="ignore")
+            for pm in re.finditer(
+                r'<xccdf-1\.2:Profile[^>]*content_profile_(?P<name>[^"]+)"[^>]*>'
+                r"(?P<body>.*?)</xccdf-1\.2:Profile>",
+                text, re.DOTALL,
+            ):
+                refs: Dict[Tuple[str, str], str] = {}
+                for rm in re.finditer(
+                    r"<xccdf-1\.2:refine-rule(?P<attrs>[^>]*)/>", pm.group("body")
+                ):
+                    attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', rm.group("attrs")))
+                    rule = attrs.get("idref", "").rsplit("content_rule_", 1)[-1]
+                    for attr in ("role", "severity", "weight"):
+                        if attr in attrs:
+                            refs[(rule, attr)] = attrs[attr]
+                if refs:
+                    found[pm.group("name")] = refs
+        _DS_REFINEMENTS[key] = found
+    return _DS_REFINEMENTS[key]
+
 
 class VariableTruth:
     """Which XCCDF variables each rule uses, read straight from the build.
@@ -205,6 +248,7 @@ def audit_profiles_tree(
     rule_set_mismatch: List[str] = []
     unmatched: List[str] = []
     value_mismatches: List[str] = []
+    refinement_mismatches: List[str] = []
     version_mismatches: List[str] = []
 
     for pf in policies:
@@ -259,6 +303,24 @@ def audit_profiles_tree(
         # Every variable the profile sets that a selected rule's check OR
         # remediation uses must be a parameter of that rule's plan.
         plan_params = {p["id"]: {prm["id"] for prm in p.get("parameters", [])} for p in plans}
+        # Rule refinements (rule.role=…, rule.severity=…) are deliberately not
+        # carried in the Policy: the Gemara assessment-plan has no field for
+        # them, and the scan does not need them there — the tailoring the
+        # OpenSCAP provider generates extends this very profile in the data
+        # stream, where the refinements live as refine-rule elements. Assert
+        # that, so a refinement lost from the data stream fails loudly instead
+        # of silently changing scan scoring or severity.
+        ds_refs = _ds_profile_refinements(build_dir, product).get(resolved.name, {})
+        plan_id_set = set(plan_ids)
+        for entry in resolved.overrides:
+            m = _REFINEMENT_RE.match(entry)
+            if not m or m.group("rule") not in plan_id_set:
+                continue  # not a refinement, or a refinement of an unselected rule
+            rule, attr, value = m.groups()
+            got = ds_refs.get((rule, attr))
+            if got != value:
+                refinement_mismatches.append(
+                    f"{pf.name}:{rule}.{attr}={value} (data stream: {got!r})")
         for rule in resolved.rules:
             needed = truth.used(rule, selectors)
             expected_params += len(needed)
@@ -304,6 +366,10 @@ def audit_profiles_tree(
     r.check(not value_mismatches,
             f"{product}: all parameter values are resolved values",
             "; ".join(value_mismatches[:5]))
+    r.check(not refinement_mismatches,
+            f"{product}: every rule refinement of a selected rule is in the "
+            f"data stream's profile (the tailoring extends it)",
+            "; ".join(refinement_mismatches[:4]))
     r.check(not version_mismatches,
             f"{product}: mapping-reference versions match their catalogs",
             "; ".join(version_mismatches[:5]))

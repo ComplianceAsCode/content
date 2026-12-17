@@ -380,6 +380,12 @@ python3 utils/nist_sync/export_to_gemara.py --mode profiles \
   de-duplicated catalog, because complyctl rejects a bundle that declares the
   same requirement id twice.
 - Hidden, CEL, single-rule and empty profiles are not exported.
+- Rule refinements (`rule.role=unscored`, `rule.severity=info`) are not carried
+  in the Policy: the Gemara assessment-plan has no field for them, and the scan
+  does not need them there — the tailoring the OpenSCAP provider generates
+  extends the profile in the data stream, which holds the refinements as
+  `<refine-rule>` elements. `test_gemara_end_to_end.py` asserts every
+  refinement of a selected rule is present in the data stream's profile.
 - The output directory belongs to the exporter: a full run replaces
   `governance/` and `bundles/`, so give it a directory of its own and export all
   products in one invocation. An invalid request (empty or unbuilt product,
