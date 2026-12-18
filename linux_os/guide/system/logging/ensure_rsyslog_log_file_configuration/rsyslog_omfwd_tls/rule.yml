@@ -11,6 +11,22 @@ description: |-
     <tt>ossl</tt> network stream driver, which leverages the OpenSSL library
     for Transport Layer Security (TLS) to securely encrypt and off-load auditing.
     <br /><br />
+{{%- if 'ubuntu' in product %}}
+    Each <tt>omfwd</tt> action must set <tt>protocol="tcp"</tt> and
+    <tt>StreamDriverMode="1"</tt>. rsyslog sends forwarded log data in plain text
+    with the default mode, <tt>0</tt>, and over UDP, the default protocol, even
+    when a TLS stream driver such as <tt>gtls</tt> is set.
+    <br /><br />
+    Example configuration in <tt>/etc/rsyslog.d/99-forwarding.conf</tt>:
+    <pre>action(
+      type="omfwd"
+      target="logserver.example.com"
+      protocol="tcp"
+      port="6514"
+      StreamDriver="gtls"
+      StreamDriverMode="1"
+    )</pre>
+{{%- else %}}
     The <tt>tls="on"</tt> parameter must be set in each <tt>omfwd</tt>
     action rule to enable TLS encryption for forwarded log data.
     <br /><br />
@@ -22,6 +38,7 @@ description: |-
       port="6514"
       tls="on"
     )</pre>
+{{%- endif %}}
 
 rationale: |-
     Information stored in one location is vulnerable to accidental or
@@ -48,6 +65,16 @@ ocil_clause: 'TLS encryption is not enabled within omfwd action blocks'
 ocil: |-
     Verify {{{ full_name }}} encrypts audit records offloaded onto a
     different system via rsyslog using the modern "omfwd" action.
+{{%- if 'ubuntu' in product %}}
+
+    Show the "omfwd" actions and their protocol and stream driver mode with the
+    following command:
+
+    <pre>$ sudo grep -rniE 'omfwd|protocol|streamdrivermode' /etc/rsyslog.conf /etc/rsyslog.d/</pre>
+
+    If an uncommented "omfwd" action doesn't set protocol="tcp" and
+    StreamDriverMode="1", this is a finding.
+{{%- else %}}
 
     Search for active TLS-enabling configurations within "omfwd" action
     blocks with the following command:
@@ -57,8 +84,25 @@ ocil: |-
     If an active TCP-based "omfwd" forwarding rule exists on the system
     but the command above returns no active configuration lines, or if
     all results are commented out, this is a finding.
+{{%- endif %}}
 
 fixtext: |-
+{{%- if 'ubuntu' in product %}}
+    Configure {{{ full_name }}} to encrypt off-loaded audit records via rsyslog by setting protocol="tcp" and StreamDriverMode="1" in each "omfwd" action, with a TLS stream driver such as "gtls". The log server must accept TLS on the target port, or forwarding stops.
+
+    Example:
+    action(
+      type="omfwd"
+      target="logserver.example.com"
+      protocol="tcp"
+      port="6514"
+      StreamDriver="gtls"
+      StreamDriverMode="1"
+    )
+
+    After applying the configuration, restart the rsyslog service:
+    $ sudo systemctl restart rsyslog
+{{%- else %}}
     Configure {{{ full_name }}} to encrypt off-loaded audit records via rsyslog by enabling TLS within the "omfwd" action rule.
 
     Edit the configuration file containing the "omfwd" rule (e.g., /etc/rsyslog.d/99-forwarding.conf) and add the tls="on" parameter.
@@ -74,6 +118,15 @@ fixtext: |-
 
     After applying the configuration, restart the rsyslog service:
     $ sudo systemctl restart rsyslog
+{{%- endif %}}
 
+{{%- if 'ubuntu' in product %}}
+warnings:
+    - general: |-
+        There is no automated remediation for this rule on {{{ full_name }}}. Setting
+        StreamDriverMode to 1 stops forwarding to a log server that doesn't accept TLS,
+        which the remediation can't check.
+
+{{%- endif %}}
 srg_requirement: |-
     {{{ full_name }}} must encrypt the transfer of audit records off-loaded onto a different system or media from the system being audited via rsyslog.
