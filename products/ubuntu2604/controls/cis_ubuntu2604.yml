@@ -2329,12 +2329,17 @@ controls:
           - l2_workstation
       rules:
           - rsyslog_omfwd_streamdriver
+          - rsyslog_omfwd_tls
       status: automated
       notes: |-
-          The rule requires every omfwd action to set StreamDriver to gtls or
-          ossl, which the benchmark's description also accepts. The benchmark's
-          audit passes when any uncommented line sets gtls, including a global
-          default driver, so the rule is stricter.
+          rsyslog_omfwd_streamdriver requires every omfwd action to set
+          StreamDriver to gtls or ossl, which the benchmark's description also
+          accepts. rsyslog_omfwd_tls requires protocol="tcp" and
+          StreamDriverMode="1", without which rsyslog sends plain text even
+          with gtls. The benchmark's audit only looks for gtls on any
+          uncommented line, so both rules are stricter. rsyslog_omfwd_tls has
+          no remediation on Ubuntu, since setting the mode stops forwarding to
+          a log server that doesn't accept TLS.
     - id: 6.1.2.10
       title: Ensure rsyslog CA certificates are configured (Manual)
       levels:
