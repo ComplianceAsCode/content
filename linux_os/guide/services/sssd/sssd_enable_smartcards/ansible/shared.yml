@@ -27,7 +27,7 @@
 - name: Fix pam_cert_auth configuration in {{{ sssd_conf_dir }}}
   ansible.builtin.replace:
     path: "{{ item.path }}"
-    regexp: '[^#]*pam_cert_auth.*'
+    regexp: '^[ \t]*pam_cert_auth[ \t]*=[^\r\n]*(?=\r?$)'
     replace: 'pam_cert_auth = True'
   with_items: "{{ sssd_conf_d_files.files }}"
 
