@@ -5,10 +5,12 @@ title: 'Ensure access to all log files under /var/log has been configured'
 description: |-
     Log files under /var/log contain records from many services, including
     services that do not write their logs through rsyslog.
-    Every regular file under /var/log must be mode 0640 or more restrictive.
+    Every regular file under /var/log must be mode 0640 or more restrictive,
+    except the login accounting files wtmp, btmp, and lastlog. Those files
+    are mode 0664 or 0660 and are restored to those modes by the system.
     Run the following command and verify that no file is listed:
 
-    $ sudo find /var/log -type f -perm /0137
+    $ sudo find /var/log -type f ! -name '*[bw]tmp' ! -name '[bw]tmp.*' ! -name '[bw]tmp-*' ! -name 'lastlog' ! -name 'lastlog.*' -perm /0137
 
     To correct a listed file, run:
 
@@ -26,11 +28,11 @@ identifiers:
 
 severity: medium
 
-ocil_clause: 'any regular file under /var/log is more permissive than 0640'
+ocil_clause: 'any regular file under /var/log other than wtmp, btmp, or lastlog is more permissive than 0640'
 
 ocil: |-
     Run the following command:
-    $ sudo find /var/log -type f -perm /0137
+    $ sudo find /var/log -type f ! -name '*[bw]tmp' ! -name '[bw]tmp.*' ! -name '[bw]tmp-*' ! -name 'lastlog' ! -name 'lastlog.*' -perm /0137
     No file should be listed.
 
 template:
@@ -41,3 +43,4 @@ template:
         filemode: '0640'
         recursive: 'true'
         allow_stricter_permissions: 'true'
+        excluded_files: ['*[bw]tmp', '[bw]tmp.*', '[bw]tmp-*', 'lastlog', 'lastlog.*']
