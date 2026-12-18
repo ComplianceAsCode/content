@@ -1,6 +1,8 @@
 import os
 import sys
 
+import pytest
+
 sys.path.insert(
     0, os.path.join(os.path.dirname(__file__), "..", "..", "..", "build-scripts")
 )
@@ -63,10 +65,8 @@ def test_stats_reach_the_queue_when_a_worker_raises(tmp_path):
     resolved_root = tmp_path / "rhel10" / "rules"
     resolved_root.mkdir(parents=True)
 
-    try:
+    with pytest.raises(FileNotFoundError):
         bt._process_rules({}, tmp_path / "out", tmp_path / "templates",
                           ["rule_with_no_json"], resolved_root, queue)
-    except FileNotFoundError:
-        pass
 
     assert queue.get(timeout=10) is not None
