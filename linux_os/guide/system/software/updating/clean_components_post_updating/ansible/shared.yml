@@ -24,8 +24,8 @@
 - name: "{{{ rule_title }}} - Comment Out Conflicting APT Drop-in Directives"
   ansible.builtin.replace:
     path: "{{ item.path }}"
-    regexp: '(?im)^(\s*Unattended-Upgrade::Remove-Unused-(?:Dependencies|Kernel-Packages)(?:=|\s+).*)$'
-    replace: '// \1'
+    regexp: '(?im)(^[ \t]*|(?<=;)[ \t]*)(Unattended-Upgrade::Remove-Unused-(?:Dependencies|Kernel-Packages)(?:=|[ \t]+)[^;\n]*;?)'
+    replace: '\1/* \2 */'
   loop: "{{ apt_conf_d_files.files }}"
   loop_control:
     label: "{{ item.path }}"
