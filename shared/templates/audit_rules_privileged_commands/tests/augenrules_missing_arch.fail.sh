@@ -1,4 +1,5 @@
 #!/bin/bash
+# packages = audit
 # platform = Red Hat Enterprise Linux 10,Oracle Linux 10
 
 source common.sh
