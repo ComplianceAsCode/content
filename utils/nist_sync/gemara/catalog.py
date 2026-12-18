@@ -1,47 +1,51 @@
-"""Builds a Gemara ControlCatalog from ComplianceAsCode NIST 800-53 controls."""
+"""Builds a Gemara ControlCatalog from ComplianceAsCode control files.
+
+Framework-agnostic: the control→rule conversion lives here, while everything
+that differs between frameworks (ids, grouping, wording, baselines) is supplied
+by a :class:`gemara.frameworks.Framework`.  When no framework is given the
+builder defaults to NIST 800-53, preserving the original output byte-for-byte.
+"""
 
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import ssg.controls
 
+from .builddata import is_rule_attribute_assignment
+from .frameworks import NIST_FAMILIES, Framework, NistFramework, effective_levels
 from .schema import GEMARA_VERSION
 from .status_map import map_state
 
-# NIST 800-53 Rev 5 control families (matches sync_nist_split.py)
-NIST_FAMILIES = {
-    'ac': 'Access Control',
-    'at': 'Awareness and Training',
-    'au': 'Audit and Accountability',
-    'ca': 'Assessment, Authorization, and Monitoring',
-    'cm': 'Configuration Management',
-    'cp': 'Contingency Planning',
-    'ia': 'Identification and Authentication',
-    'ir': 'Incident Response',
-    'ma': 'Maintenance',
-    'mp': 'Media Protection',
-    'pe': 'Physical and Environmental Protection',
-    'pl': 'Planning',
-    'pm': 'Program Management',
-    'ps': 'Personnel Security',
-    'pt': 'PII Processing and Transparency',
-    'ra': 'Risk Assessment',
-    'sa': 'System and Services Acquisition',
-    'sc': 'System and Communications Protection',
-    'si': 'System and Information Integrity',
-    'sr': 'Supply Chain Risk Management',
-}
+__all__ = [
+    "GemaraCatalogBuilder",
+    "NIST_FAMILIES",
+    "is_placeholder_requirement",
+]
 
 _VAR_ASSIGN_RE = re.compile(r'^[a-z][a-z0-9_]*=[^\s]+$')
+
+# Text of a variable-assignment requirement: "Variable 'x' is set to 'v'".
+VARIABLE_TEXT_RE = re.compile(r"^Variable '(.*?)' is set to '(.*)'$", re.DOTALL)
+_VARIABLE_TEXT_RE = VARIABLE_TEXT_RE
+
+# Cap on how many shared rules a placeholder lists before summarising the rest.
+_SHARED_LISTING_LIMIT = 12
+
+# Placeholder requirement ids the catalog builder emits for controls that have
+# no rule of their own (empty control, or all its rules owned by another control
+# so the catalog-wide id stays unique). They are not real rules and must never
+# become assessment plans.
+_PLACEHOLDER_SUFFIXES = ("-no-automated-check", "-shared-requirements")
+
+
+def is_placeholder_requirement(req_id: str) -> bool:
+    """True for the synthetic requirement ids that are not real CaC rules."""
+    return req_id == "no-automated-check" or req_id.endswith(_PLACEHOLDER_SUFFIXES)
 
 
 def _is_variable_assignment(rule_entry: str) -> bool:
     return bool(_VAR_ASSIGN_RE.match(rule_entry))
-
-
-def _extract_family(control_id: str) -> str:
-    return control_id.split('-')[0].lower()
 
 
 def _now_iso() -> str:
@@ -84,66 +88,60 @@ class GemaraCatalogBuilder:
         product: str,
         policy: ssg.controls.Policy,
         oscal_catalog: Optional[Dict[str, Any]] = None,
+        framework: Optional[Framework] = None,
+        version: Optional[str] = None,
     ) -> None:
         self.product = product
         self.policy = policy
+        self.framework = framework or NistFramework()
+        # Version label: explicit (e.g. from the control file, "V2R9") wins,
+        # else the framework default ("Revision 5" for NIST, "" otherwise).
+        self.version = version or self.framework.version_label
         self._oscal_index = _build_oscal_index(oscal_catalog)
-        # Collect all baseline IDs for use as default applicability
-        self._all_baselines = [lv.id for lv in policy.levels]
+        # Normalize levels to (level_id, inherits_from) pairs: the declared
+        # levels plus any a control references but the file never declares, so
+        # every emitted applicability reference resolves. Control files with no
+        # 'levels:' block get a single synthetic 'all' baseline so the non-empty
+        # applicability constraint still holds.
+        self._levels = effective_levels(policy)
+        self._all_baselines = [lid for lid, _ in self._levels]
+
+    # -- metadata -----------------------------------------------------------
 
     def _metadata(self) -> Dict[str, Any]:
-        catalog_id = f"nist-800-53-rev5-{self.product}"
         return {
-            "id": catalog_id,
+            "id": self.framework.catalog_id(self.product),
             "type": "ControlCatalog",
             "gemara-version": GEMARA_VERSION,
-            "description": (
-                f"NIST Special Publication 800-53 Revision 5 controls for "
-                f"{self.product.upper()}, generated from ComplianceAsCode"
-            ),
-            "author": {
-                "id": "complianceascode",
-                "name": "ComplianceAsCode Project",
-                "type": "Software",
-                "uri": "https://github.com/ComplianceAsCode/content",
-            },
-            "version": "Revision 5",
+            "description": self.framework.catalog_description(self.product),
+            "author": dict(self.framework.author),
+            "version": self.version,
             # #Datetime requires full ISO 8601 with time component
             "date": _now_iso(),
             "applicability-groups": self._applicability_groups(),
         }
 
     def _applicability_groups(self) -> List[Dict[str, str]]:
-        groups = []
-        for level in self.policy.levels:
-            group_id = f"{self.product}-{level.id}"
-            desc = f"NIST 800-53 {level.id.capitalize()} impact baseline for {self.product.upper()}"
-            if level.inherits_from:
-                parents = ", ".join(p.capitalize() for p in level.inherits_from)
-                desc += f" (inherits {parents})"
-            groups.append({
-                "id": group_id,
-                "title": f"{self.product.upper()} {level.id.capitalize()} Baseline",
-                "description": desc,
-            })
-        return groups
-
-    def _groups(self) -> List[Dict[str, str]]:
         return [
-            {
-                "id": fam_id,
-                "title": fam_title,
-                "description": f"NIST 800-53 {fam_id.upper()} family: {fam_title}",
-            }
-            for fam_id, fam_title in NIST_FAMILIES.items()
+            self.framework.baseline_group(self.product, level_id, inherits)
+            for level_id, inherits in self._levels
         ]
 
+    def _groups(self) -> List[Dict[str, str]]:
+        return self.framework.groups()
+
+    # -- controls -----------------------------------------------------------
+
     def _objective(self, control: ssg.controls.Control) -> str:
-        """Return objective text: OSCAL statement prose, or title as fallback."""
+        """Return objective text: OSCAL statement prose, else title, else id.
+
+        Never returns None: some control files (e.g. STIG) leave titles empty,
+        and the Gemara schema requires a non-empty string here.
+        """
         ctrl_id = control.id.lower()
         if ctrl_id in self._oscal_index:
             return self._oscal_index[ctrl_id]
-        return control.title
+        return control.title or control.id
 
     def _applicability_for(self, control: ssg.controls.Control) -> List[str]:
         """Return non-empty product-scoped applicability list for a control."""
@@ -157,69 +155,157 @@ class GemaraCatalogBuilder:
         # applicability must be non-empty: fall back to all baselines
         return deduped if deduped else [f"{self.product}-{b}" for b in self._all_baselines]
 
-    def _assessment_requirements(self, control: ssg.controls.Control) -> List[Dict[str, Any]]:
-        """
-        Convert control.rules to Gemara assessment requirements.
-
-        If the control has no rules, returns a single placeholder requirement
-        so that the non-empty constraint on assessment-requirements is satisfied.
-        """
-        applicability = self._applicability_for(control)
-        reqs = []
-        seen_req_ids = set()
-
+    def _requirement_entries(
+        self, control: ssg.controls.Control
+    ) -> List[Tuple[str, str]]:
+        """Return (requirement_id, text) pairs for a control's rules."""
+        entries: List[Tuple[str, str]] = []
         for rule_entry in (control.rules or []):
+            if is_rule_attribute_assignment(rule_entry):
+                # Rule-level override (e.g. "rule.role=unscored"), not a
+                # requirement.
+                continue
             if _is_variable_assignment(rule_entry):
                 var_name, var_value = rule_entry.split("=", 1)
-                req_id = var_name
-                req_text = f"Variable '{var_name}' is set to '{var_value}'"
+                entries.append((var_name, f"Variable '{var_name}' is set to '{var_value}'"))
             else:
-                req_id = rule_entry
-                req_text = f"Rule '{rule_entry}' MUST be verified"
+                entries.append((rule_entry, f"Rule '{rule_entry}' MUST be verified"))
+        return entries
 
-            if req_id in seen_req_ids:
+    def _plan_requirement_ownership(
+        self,
+    ) -> Tuple[Dict[str, int], Dict[str, List[str]], List[List[Tuple[str, str]]]]:
+        """Assign each requirement id to one control and union its applicability.
+
+        Requirement ids must be unique per catalog (complyctl rejects a bundle
+        that declares one twice), but a rule can legitimately be referenced by
+        several controls — e.g. one in the low baseline and one in moderate. The
+        requirement is emitted once, under the first control that references it,
+        with the *union* of every referencing control's applicability so that
+        baseline filtering still sees it in both low and moderate.
+        """
+        owner: Dict[str, int] = {}
+        applicability: Dict[str, List[str]] = {}
+        per_control: List[List[Tuple[str, str]]] = []
+        # A variable may be assigned by several controls. The same value shares
+        # one requirement; a DIFFERENT value (e.g. ISM sets the minimum password
+        # length to 14, 17 and 20 for its three levels) must stay a requirement
+        # of its own control, otherwise every level would be told the first
+        # value.
+        first_value: Dict[str, str] = {}
+        for idx, ctrl in enumerate(self.policy.controls):
+            entries: List[Tuple[str, str]] = []
+            for req_id, text in self._requirement_entries(ctrl):
+                assignment = _VARIABLE_TEXT_RE.match(text)
+                if assignment:
+                    var, value = assignment.group(1), assignment.group(2)
+                    if first_value.setdefault(var, value) != value:
+                        req_id = f"{ctrl.id}-{var}"
+                entries.append((req_id, text))
+            per_control.append(entries)
+            ctrl_app = self._applicability_for(ctrl)
+            for req_id, _text in entries:
+                if req_id not in owner:
+                    owner[req_id] = idx
+                    applicability[req_id] = []
+                for app in ctrl_app:
+                    if app not in applicability[req_id]:
+                        applicability[req_id].append(app)
+        return owner, applicability, per_control
+
+    def _requirements_for(
+        self,
+        idx: int,
+        control: ssg.controls.Control,
+        owner: Dict[str, int],
+        applicability: Dict[str, List[str]],
+        per_control: List[List[Tuple[str, str]]],
+    ) -> List[Dict[str, Any]]:
+        """Build a control's assessment-requirements from the ownership plan."""
+        reqs: List[Dict[str, Any]] = []
+        seen_here: set = set()
+        for req_id, text in per_control[idx]:
+            if req_id in seen_here:
                 continue
-            seen_req_ids.add(req_id)
-
+            seen_here.add(req_id)
+            if owner[req_id] != idx:
+                continue  # owned by another control; ids are unique per catalog
             reqs.append({
                 "id": req_id,
                 "state": "Active",
-                "text": req_text,
-                "applicability": applicability,
+                "text": text,
+                "applicability": applicability[req_id],
             })
 
         if not reqs:
             cac_status = control.status if control.status else "pending"
-            reqs.append({
-                "id": "no-automated-check",
-                "state": "Active",
-                "text": (
-                    f"This control has no automated checks. "
-                    f"ComplianceAsCode status: {cac_status}. Manual assessment required."
-                ),
-                "applicability": applicability,
-            })
-
+            if per_control[idx]:
+                # Every rule of this control is declared by another control
+                # (requirement ids are unique per catalog). Keep the link
+                # readable: name the rules and who declares them. The
+                # placeholder describes THIS control, so it carries this
+                # control's own applicability, not its owners'.
+                shared: List[str] = []
+                for req_id, text in per_control[idx]:
+                    if text.startswith("Rule '") and req_id not in shared:
+                        shared.append(req_id)
+                listed = [
+                    f"{req_id} (declared by {self.policy.controls[owner[req_id]].id})"
+                    for req_id in shared[:_SHARED_LISTING_LIMIT]
+                ]
+                if len(shared) > _SHARED_LISTING_LIMIT:
+                    listed.append(f"and {len(shared) - _SHARED_LISTING_LIMIT} more")
+                reqs.append({
+                    "id": f"{control.id}-shared-requirements",
+                    "state": "Active",
+                    "text": (
+                        "The requirements for this control are declared by "
+                        "other controls in this catalog (requirement ids are "
+                        "unique per catalog)"
+                        + (": " + "; ".join(listed) + "." if listed else ".")
+                    ),
+                    "applicability": self._applicability_for(control),
+                })
+            else:
+                reqs.append({
+                    "id": f"{control.id}-no-automated-check",
+                    "state": "Active",
+                    "text": (
+                        f"This control has no automated checks. "
+                        f"ComplianceAsCode status: {cac_status}. Manual assessment required."
+                    ),
+                    "applicability": self._applicability_for(control),
+                })
         return reqs
 
-    def _build_control(self, control: ssg.controls.Control) -> Dict[str, Any]:
-        family = _extract_family(control.id)
-        if family not in NIST_FAMILIES:
-            family = list(NIST_FAMILIES.keys())[0]  # fallback to first family
+    def _build_control(
+        self, control: ssg.controls.Control, requirements: List[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        group = self.framework.group_for(control.id)
         cac_status = control.status if control.status else "pending"
+        # Gemara requires non-empty title/objective strings; some control files
+        # leave the title blank, so fall back to the control id.
+        title = control.title or control.id
         return {
             "id": control.id,
-            "title": control.title,
-            "objective": self._objective(control),
-            "group": family,
-            "assessment-requirements": self._assessment_requirements(control),
+            "title": title,
+            "objective": self._objective(control) or title,
+            "group": group,
+            "assessment-requirements": requirements,
             # #Lifecycle: "Active" | "Draft" | "Deprecated" | "Retired"
             "state": map_state(cac_status),
         }
 
     def build(self) -> Dict[str, Any]:
         """Return a complete ControlCatalog dict ready for serialization."""
-        controls = [self._build_control(ctrl) for ctrl in self.policy.controls]
+        owner, applicability, per_control = self._plan_requirement_ownership()
+        controls = [
+            self._build_control(
+                ctrl,
+                self._requirements_for(i, ctrl, owner, applicability, per_control),
+            )
+            for i, ctrl in enumerate(self.policy.controls)
+        ]
         return {
             "metadata": self._metadata(),
             "title": self.policy.title,
@@ -228,39 +314,44 @@ class GemaraCatalogBuilder:
         }
 
     def build_by_group(self) -> Dict[str, Dict[str, Any]]:
-        """Return one ControlCatalog dict per NIST 800-53 family/group.
+        """Return one ControlCatalog dict per group (NIST family / section).
 
-        Mirrors the layout complytime-policies splits the combined catalog
-        into (one file per family, e.g. AC, AU, SI) for a reduced line count
-        and to keep each catalog scoped to a single 'groups' entry.
+        Mirrors the layout complytime-policies splits the combined catalog into
+        (one file per group) for a reduced line count and to keep each catalog
+        scoped to a single ``groups`` entry.  Groups with no controls are
+        omitted.
         """
+        # Bucket controls by their resolved group id. Ownership is planned once
+        # across all controls so requirement ids stay unique across the split
+        # catalogs (complyctl rejects duplicates if they are bundled together),
+        # with applicability unioned across every referencing control.
+        owner, applicability, per_control = self._plan_requirement_ownership()
+        buckets: Dict[str, List[Dict[str, Any]]] = {}
+        for i, ctrl in enumerate(self.policy.controls):
+            built = self._build_control(
+                ctrl,
+                self._requirements_for(i, ctrl, owner, applicability, per_control),
+            )
+            buckets.setdefault(built["group"], []).append(built)
+
         by_group: Dict[str, Dict[str, Any]] = {}
-        for fam_id, fam_title in NIST_FAMILIES.items():
-            fam_controls = [
-                self._build_control(ctrl)
-                for ctrl in self.policy.controls
-                if _extract_family(ctrl.id) == fam_id
-            ]
+        for group in self.framework.groups():
+            gid = group["id"]
+            fam_controls = buckets.get(gid)
             if not fam_controls:
                 continue
-            by_group[fam_id] = {
-                "metadata": self._metadata_for_group(fam_id),
-                "title": f"{self.policy.title} - {fam_title}",
-                "groups": [{
-                    "id": fam_id,
-                    "title": fam_title,
-                    "description": f"NIST 800-53 {fam_id.upper()} family: {fam_title}",
-                }],
+            by_group[gid] = {
+                "metadata": self._metadata_for_group(gid),
+                "title": f"{self.policy.title} - {group['title']}",
+                "groups": [self.framework.group_meta(gid)],
                 "controls": fam_controls,
             }
         return by_group
 
-    def _metadata_for_group(self, fam_id: str) -> Dict[str, Any]:
+    def _metadata_for_group(self, group_id: str) -> Dict[str, Any]:
         meta = self._metadata()
-        meta["id"] = f"nist-800-53-rev5-{self.product}-{fam_id}"
-        meta["description"] = (
-            f"NIST Special Publication 800-53 Revision 5 controls for "
-            f"{self.product.upper()}, generated from ComplianceAsCode "
-            f"({fam_id.upper()} family)"
+        meta["id"] = self.framework.catalog_group_id(self.product, group_id)
+        meta["description"] = self.framework.catalog_group_description(
+            self.product, group_id
         )
         return meta

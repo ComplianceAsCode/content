@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
 """
-Export ComplianceAsCode NIST 800-53 controls to Gemara format.
+Export ComplianceAsCode content to Gemara format.
 
-Reads product-specific NIST 800-53 control files and produces per product:
-  - control_catalog.yaml  (ControlCatalog: NIST controls → XCCDF rule IDs)
-  - by_group/nist-800-53-rev5-{product}-{family}-catalog.yaml
-                           (same ControlCatalog, split one file per NIST
-                           family — mirrors complytime-policies' layout)
-  - rules_mapping.yaml    (MappingDocument: traceability between layers)
-  - products/{product}/profiles/nist_800_53.profile  (XCCDF tailoring base)
+Two modes (--mode):
 
-Also produces a single platform-independent artifact:
-  - guidance_catalog.yaml (GuidanceCatalog: abstract NIST 800-53 standard text)
+* control-file (default): build a ControlCatalog + MappingDocument (+ guidance)
+  from ONE framework control file. Output per product under build/gemara/:
+    - control_catalog.yaml, by_group/<key>-<product>-<group>-catalog.yaml
+    - rules_mapping.yaml
+    - guidance_catalog.yaml (NIST: shared from OSCAL; others: per product)
+  Use for a framework's canonical catalog + mapping.
+
+* profiles: translate EVERY shipped profile of a product into a Gemara Policy
+  (+ Catalog, reused across profiles) driven by the build-resolved profiles at
+  build/<product>/profiles/<name>.profile. Output is the complytime-policies
+  layout under build/gemara-profiles/. Captures profile unselects + variable
+  overrides. Requires a build first (./build_product <product>).
 
 Usage:
-    python3 utils/nist_sync/export_to_gemara.py --products rhel9 --validate
-    python3 utils/nist_sync/export_to_gemara.py --products rhel8,rhel9,rhel10
+    python3 utils/nist_sync/export_to_gemara.py --framework nist --products rhel9 --validate
+    python3 utils/nist_sync/export_to_gemara.py --mode profiles --products rhel9 --validate --verbose
 """
 
 import argparse
@@ -47,17 +51,50 @@ _REPO_ROOT = _SCRIPT_DIR.parent.parent
 
 sys.path.insert(0, str(_SCRIPT_DIR))
 from gemara.catalog import GemaraCatalogBuilder
-from gemara.guidance import GemaraGuidanceCatalogBuilder
+from gemara.frameworks import (
+    COMPLIANCEASCODE_AUTHOR,
+    Framework,
+    framework_for_control_file,
+    get_framework,
+    known_frameworks,
+    product_display,
+)
+from gemara.guidance import (
+    GemaraGuidanceCatalogBuilder,
+    GenericGuidanceCatalogBuilder,
+)
+from gemara.builddata import BuildData, ensure_rule_variable_mapping
 from gemara.mapping import GemaraMappingBuilder
 from gemara.policy import product_full_name
-from gemara.schema import validate_catalog, validate_guidance, validate_mapping
+from gemara.profiles import (
+    AllRulesCatalogBuilder,
+    generate_profile_policy,
+    pair_vars_to_rules,
+    read_resolved_profile,
+    sanitize_id,
+)
+from gemara.schema import (
+    GEMARA_VERSION,
+    validate_catalog,
+    validate_guidance,
+    validate_mapping,
+    validate_policy,
+)
 from gemara.yaml_output import configure_yaml
 
 
 DEFAULT_PRODUCTS = ["rhel8", "rhel9", "rhel10", "fedora"]
 DEFAULT_OUTPUT_DIR = _REPO_ROOT / "build" / "gemara"
+DEFAULT_PROFILE_OUTPUT_DIR = _REPO_ROOT / "build" / "gemara-profiles"
+DEFAULT_BUILD_DIR = _REPO_ROOT / "build"
 DEFAULT_OSCAL_CATALOG = _SCRIPT_DIR / "data" / "nist_800_53_rev5_catalog.json"
 DEFAULT_DATA_DIR = _SCRIPT_DIR / "data"
+
+# Profiles that are not real compliance baselines (profiles mode skips these):
+#   - 'default' only exists to keep rules in the data stream.
+#   - 'nist_800_53' is a control catalog / mapping target for derived frameworks
+#     (CUI 800-171, 800-172, ...), not a shipped scan profile (testing-only).
+DEFAULT_PROFILE_SKIP = {"default", "nist_800_53"}
 
 
 def _write_xccdf_profile(product: str, repo_root: Path, verbose: bool) -> None:
@@ -99,6 +136,43 @@ def parse_args() -> argparse.Namespace:
         epilog=__doc__,
     )
     parser.add_argument(
+        "--mode",
+        choices=["control-file", "profiles"],
+        default="control-file",
+        help="control-file: one framework control file -> catalog+mapping (+guidance). "
+             "profiles: every shipped profile -> Policy(+Catalog) from resolved "
+             "build profiles. (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--framework",
+        default="nist",
+        choices=known_frameworks(),
+        help="[control-file mode] Compliance framework to export (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--control",
+        default=None,
+        help="[control-file mode] Control-file stem to read (e.g. 'stig_rhel9'). "
+             "Default: inferred from --framework and product.",
+    )
+    parser.add_argument(
+        "--profiles",
+        default=None,
+        help="[profiles mode] Comma-separated subset of profiles (default: all)",
+    )
+    parser.add_argument(
+        "--skip",
+        default="",
+        help="[profiles mode] Extra comma-separated profiles to skip "
+             "(always skipped: default, nist_800_53)",
+    )
+    parser.add_argument(
+        "--build-dir",
+        type=Path,
+        default=DEFAULT_BUILD_DIR,
+        help="[profiles mode] Build dir with resolved profiles (default: %(default)s)",
+    )
+    parser.add_argument(
         "--products",
         default=",".join(DEFAULT_PRODUCTS),
         help="Comma-separated product list (default: %(default)s)",
@@ -106,8 +180,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=DEFAULT_OUTPUT_DIR,
-        help="Output directory (default: %(default)s)",
+        default=None,
+        help="Output directory (default: build/gemara for control-file mode, "
+             "build/gemara-profiles for profiles mode)",
     )
     parser.add_argument(
         "--repo-root",
@@ -172,18 +247,70 @@ def load_oscal_catalog(path: Optional[Path]) -> Optional[Dict[str, Any]]:
         return None
 
 
-def load_policy(product: str, repo_root: Path) -> ssg.controls.Policy:
-    """
-    Load the NIST 800-53 Policy for a product without requiring a build.
+def control_stem_candidates(framework: Framework, product: str) -> List[str]:
+    """Return candidate control-file stems to look up for a framework/product.
 
-    The NIST control files are plain YAML (no Jinja2), so env_yaml=None is safe.
+    E.g. NIST -> ['nist_800_53']; STIG+rhel9 -> ['stig_rhel9', 'stigid_rhel9',
+    'stig']; so the common CaC naming conventions resolve without an explicit
+    --control flag.
     """
-    policy_file = repo_root / "products" / product / "controls" / "nist_800_53.yml"
-    if not policy_file.exists():
+    if framework.reference_type == "nist":
+        return ["nist_800_53"]
+    return [
+        f"{framework.key}_{product}",
+        f"{framework.reference_type}_{product}",
+        framework.key,
+        framework.reference_type,
+    ]
+
+
+def resolve_control_file(
+    product: str, repo_root: Path, stems: List[str]
+) -> Path:
+    """Find a control file, trying product-scoped then top-level controls/."""
+    tried: List[Path] = []
+    for stem in stems:
+        for candidate in (
+            repo_root / "products" / product / "controls" / f"{stem}.yml",
+            repo_root / "controls" / f"{stem}.yml",
+        ):
+            tried.append(candidate)
+            if candidate.exists():
+                return candidate
+    tried_str = "\n  ".join(str(p) for p in tried)
+    raise FileNotFoundError(
+        f"No control file found for {product}. Tried:\n  {tried_str}\n"
+        "Pass --control <stem> to point at a specific control file."
+    )
+
+
+def read_control_version(control_file: Path) -> Optional[str]:
+    """Return the top-level ``version:`` from a control file, if present.
+
+    ssg.controls.Policy does not expose the version, so read the raw YAML.
+    Used to label non-NIST artifacts with the benchmark version (e.g. V2R9).
+    """
+    try:
+        data = ssg.yaml.open_raw(str(control_file))
+    except Exception:
+        return None
+    version = data.get("version") if isinstance(data, dict) else None
+    return str(version) if version else None
+
+
+def load_policy(
+    product: str, repo_root: Path, control_file: Path
+) -> ssg.controls.Policy:
+    """
+    Load a CaC Policy for a product without requiring a build.
+
+    The control files are plain YAML (no Jinja2), so env_yaml=None is safe.
+    """
+    if not control_file.exists():
         raise FileNotFoundError(
-            f"Policy file not found for {product}: {policy_file}"
+            f"Policy file not found for {product}: {control_file}"
         )
-    policy = ssg.controls.Policy(str(policy_file), env_yaml=None)
+    policy = ssg.controls.Policy(str(control_file), env_yaml=None)
     policy.load()
     return policy
 
@@ -286,19 +413,47 @@ def export_product(
     oscal_catalog: Optional[Dict[str, Any]],
     output_dir: Path,
     include_mapping: bool,
+    include_guidance: bool,
     validate: bool,
     gemara_schema: Optional[Path],
     verbose: bool,
+    framework: Framework,
+    control: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Export one product. Returns stats dict."""
     if verbose:
         print(f"  Loading policy for {product}...")
 
-    policy = load_policy(product, repo_root)
+    stems = [control] if control else control_stem_candidates(framework, product)
+    control_file = resolve_control_file(product, repo_root, stems)
+    if verbose:
+        print(f"  Using control file: {control_file}")
+
+    # Refuse a control file that belongs to another framework: the catalog would
+    # carry its controls under this framework's ids (e.g. STIG controls named
+    # cis-rhel9), and the staging id check would then accept it.
+    declared_type = None
+    declared_raw = ssg.yaml.open_raw(str(control_file))
+    if isinstance(declared_raw, dict):
+        declared_type = declared_raw.get("reference_type")
+    if declared_type and declared_type != framework.reference_type:
+        raise ValueError(
+            f"{control_file} declares reference_type {declared_type!r} but the "
+            f"requested framework {framework.key!r} expects "
+            f"{framework.reference_type!r}; pass the matching --framework"
+        )
+
+    policy = load_policy(product, repo_root, control_file)
     total_controls = len(policy.controls)
 
+    # NIST keeps its fixed "Revision 5" label; other frameworks inherit the
+    # control file's version (e.g. STIG V2R9).
+    version = None if framework.reference_type == "nist" else read_control_version(control_file)
+
     # Build ControlCatalog
-    builder = GemaraCatalogBuilder(product, policy, oscal_catalog)
+    builder = GemaraCatalogBuilder(
+        product, policy, oscal_catalog, framework=framework, version=version
+    )
     catalog = builder.build()
     catalog_id = catalog["metadata"]["id"]
 
@@ -320,16 +475,46 @@ def export_product(
 
     # Write one ControlCatalog per NIST family (AC, AU, SI, ...) alongside the
     # combined one, matching complytime-policies' split-by-group layout.
+    # Clean by_group first so a previous framework's split catalogs (e.g. a
+    # prior stig export) don't linger and get staged into this framework's tree.
     by_group_dir = product_dir / "by_group"
+    if by_group_dir.exists():
+        shutil.rmtree(by_group_dir)
     by_group_dir.mkdir(parents=True, exist_ok=True)
     for fam_id, fam_catalog in builder.build_by_group().items():
-        fam_path = by_group_dir / f"nist-800-53-rev5-{product}-{fam_id}-catalog.yaml"
+        fam_path = by_group_dir / f"{framework.key}-{product}-{fam_id}-catalog.yaml"
         write_yaml(fam_catalog, fam_path)
     if verbose:
-        print(f"  Wrote {by_group_dir}/ ({len(list(by_group_dir.glob('*.yaml')))} family catalogs)")
+        print(f"  Wrote {by_group_dir}/ ({len(list(by_group_dir.glob('*.yaml')))} group catalogs)")
 
-    # Generate the XCCDF tailoring base profile (not committed — see .gitignore)
-    _write_xccdf_profile(product, repo_root, verbose)
+    # NIST ships an auto-generated nist_800_53 profile as the XCCDF tailoring
+    # base (it may not exist yet). Other frameworks (stig, cis, anssi, …) have
+    # real hand-maintained profiles already — never overwrite those.
+    if framework.reference_type == "nist":
+        _write_xccdf_profile(product, repo_root, verbose)
+
+    # Non-NIST frameworks have no OSCAL guidance source, so synthesize a
+    # per-product GuidanceCatalog from the control file (unless --no-guidance).
+    stale_guidance = product_dir / "guidance_catalog.yaml"
+    if not include_guidance and framework.reference_type != "nist":
+        # A reused output directory may still hold the guidance of an earlier
+        # run; leaving it would let staging bundle it with the new catalog.
+        stale_guidance.unlink(missing_ok=True)
+    if include_guidance and framework.reference_type != "nist":
+        guidance_id = f"{framework.key}-{product}-guidance"
+        guidance = GenericGuidanceCatalogBuilder(
+            policy, framework, guidance_id=guidance_id, version=version
+        ).build()
+        if validate:
+            errors = validate_guidance(guidance)
+            if errors:
+                sys.stderr.write(f"  [WARN] GuidanceCatalog validation errors for {product}:\n")
+                for e in errors:
+                    sys.stderr.write(f"    - {e}\n")
+        guidance_path = product_dir / "guidance_catalog.yaml"
+        write_yaml(guidance, guidance_path)
+        if verbose:
+            print(f"  Wrote {guidance_path}")
 
     if validate and gemara_schema:
         passed, output = cue_validate(gemara_schema, "#ControlCatalog", catalog_path)
@@ -360,7 +545,9 @@ def export_product(
         return stats
 
     # Build MappingDocument
-    mapping_builder = GemaraMappingBuilder(product, catalog_id, policy)
+    mapping_builder = GemaraMappingBuilder(
+        product, catalog_id, policy, framework=framework, version=version
+    )
     mapping = mapping_builder.build()
 
     if validate:
@@ -390,6 +577,578 @@ def export_product(
     return stats
 
 
+# ---------------------------------------------------------------------------
+# profiles mode — translate every shipped profile into a Gemara Policy
+# ---------------------------------------------------------------------------
+
+def catalog_requirement_ids(catalog: Dict[str, Any]) -> set:
+    """Collect every assessment-requirement id a catalog provides."""
+    ids: set = set()
+    for control in catalog.get("controls", []):
+        for req in control.get("assessment-requirements", []):
+            rid = req.get("id")
+            if rid:
+                ids.add(rid)
+    return ids
+
+
+def profile_control_stems(
+    product: str, repo_root: Path, build_dir: Path, resolved
+) -> List[str]:
+    """Control-file stems backing a profile, following its ``extends`` chain.
+
+    The build flattens ``extends`` into the resolved profile, so a profile that
+    extends another (``cui_enhanced`` extends ``cui``) only records its own
+    directly-selected control file (``nist_800_172``), not the inherited one
+    (``nist_800_171``) whose rules it still carries. Walk the source ``extends``
+    chain and union each ancestor's resolved ``policies`` so every contributing
+    control catalog is imported, not just supplemented by the generic fallback.
+    """
+    stems: List[str] = list(resolved.policies)
+    seen = {resolved.name}
+    name = resolved.name
+    while True:
+        src = repo_root / "products" / product / "profiles" / f"{name}.profile"
+        if not src.exists():
+            break
+        try:
+            raw = ssg.yaml.open_raw(str(src))
+        except Exception:
+            # Unreadable source profile: stop walking; the stems gathered so far
+            # (plus the generic fallback) still cover the selection.
+            break
+        parent = raw.get("extends") if isinstance(raw, dict) else None
+        if not parent or parent in seen:
+            break
+        seen.add(parent)
+        parent_resolved_path = build_dir / product / "profiles" / f"{parent}.profile"
+        if parent_resolved_path.exists():
+            try:
+                parent_resolved = read_resolved_profile(parent_resolved_path)
+                stems.extend(parent_resolved.policies)
+            except Exception:
+                # Parent's resolved profile unreadable: skip its catalogs; any
+                # rule left uncovered is picked up by the shared rules catalog.
+                pass
+        name = parent
+    # de-dup, preserve order
+    return list(dict.fromkeys(stems))
+
+
+def build_framework_catalog(product, repo_root, build_data, stem, validate):
+    """Build a ControlCatalog for a control-file stem.
+
+    Returns ``(catalog, framework, requirement_ids)``. Raises ``RuntimeError`` when
+    the control file cannot be found or loaded: a profile that names a control
+    file must not silently fall back to the generic rules catalog, or the export
+    would "succeed" while the framework's control mappings are missing.
+
+    The controls are loaded from the *compiled* control JSON
+    (``build/<product>/controls/<stem>.json``) when present, because it has
+    cross-policy references resolved (e.g. CUI 800-171/172 pull rules through
+    references that ``ssg.controls.Policy`` on the source YAML leaves unresolved).
+    Framework/version metadata still come from the source control YAML.
+    """
+    try:
+        control_file = resolve_control_file(product, repo_root, [stem])
+    except FileNotFoundError:
+        control_file = None
+
+    try:
+        if control_file is not None:
+            raw = ssg.yaml.open_raw(str(control_file))
+            reference_type = raw.get("reference_type", "") if isinstance(raw, dict) else ""
+            title = raw.get("title", "") if isinstance(raw, dict) else ""
+            version = read_control_version(control_file)
+        else:
+            reference_type = title = ""
+            version = None
+
+        framework = framework_for_control_file(stem, product, reference_type, title)
+
+        compiled = build_data.compiled_control_file(stem)
+        if compiled is not None:
+            policy = ssg.controls.Policy(str(compiled), env_yaml=None)
+            policy.load()
+        elif control_file is not None:
+            # No compiled controls (no build): source YAML; cross-policy
+            # references will not be resolved.
+            policy = load_policy(product, repo_root, control_file)
+        else:
+            raise FileNotFoundError(
+                f"control file {stem!r} has neither compiled controls under "
+                f"build/{product}/controls nor a source file for {product}"
+            )
+
+        catalog = GemaraCatalogBuilder(
+            product, policy, framework=framework, version=version
+        ).build()
+        if validate:
+            errs = validate_catalog(catalog)
+            if errs:
+                sys.stderr.write(f"  [WARN] catalog {stem} validation:\n")
+                for e in errs:
+                    sys.stderr.write(f"    - {e}\n")
+        return catalog, framework, catalog_requirement_ids(catalog)
+    except Exception as exc:
+        raise RuntimeError(
+            f"could not build the catalog for control file {stem!r}: {exc}"
+        ) from exc
+
+
+def register_catalog_id(registry: Dict[str, str], catalog_id: str, stem: str) -> None:
+    """Record which control file produced a catalog id; reject a collision.
+
+    Catalog ids are derived from the framework, so two control files of the same
+    framework (e.g. the OCP4 ``cis_ocp_190`` and ``cis_ocp_200`` editions) would
+    both become ``cis-ocp4``. The second would silently reuse the first's catalog
+    while its Policy declares its own version.
+    """
+    other = registry.setdefault(catalog_id, stem)
+    if other != stem:
+        raise ValueError(
+            f"control files {other!r} and {stem!r} both produce the catalog id "
+            f"{catalog_id!r}; concurrently shipped editions need distinct ids, "
+            f"export them separately"
+        )
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def merge_catalogs(
+    product: str,
+    resolved,
+    catalogs: List[Dict[str, Any]],
+    extra_rules: List[str],
+) -> Dict[str, Any]:
+    """Merge several catalogs into one with globally unique requirement ids.
+
+    complyctl rejects a bundle that declares the same requirement id twice
+    (within a catalog or across the catalogs it imports). A profile built from
+    more than one control file, or that selects rules outside its control file,
+    therefore imports a single merged catalog: controls with the same id are
+    merged, duplicate requirement ids are kept once (first source wins) with
+    their applicability unioned, and uncovered rules are added as standalone
+    controls.
+    """
+    seen_req: set = set()
+    kept_by_req: Dict[str, Dict[str, Any]] = {}
+    merged_by_ctrl: Dict[str, Dict[str, Any]] = {}
+    controls: List[Dict[str, Any]] = []
+    groups: List[Dict[str, Any]] = []
+    group_ids: set = set()
+    app_groups: List[Dict[str, Any]] = []
+    app_ids: set = set()
+
+    for catalog in catalogs:
+        for group in catalog.get("groups", []):
+            if group["id"] not in group_ids:
+                group_ids.add(group["id"])
+                groups.append(group)
+        for app in catalog["metadata"].get("applicability-groups", []):
+            if app["id"] not in app_ids:
+                app_ids.add(app["id"])
+                app_groups.append(app)
+        for ctrl in catalog.get("controls", []):
+            # A control id shared by two sources keeps ONE control; their
+            # requirements are merged (not the whole second control dropped).
+            target = merged_by_ctrl.get(ctrl["id"])
+            if target is None:
+                target = dict(ctrl)
+                target["assessment-requirements"] = []
+                merged_by_ctrl[ctrl["id"]] = target
+                controls.append(target)
+            original = ctrl.get("assessment-requirements", [])
+            for req in original:
+                rid = req.get("id")
+                if not rid:
+                    continue
+                if rid in kept_by_req:
+                    # Same requirement declared by another source: keep one
+                    # definition but union applicability so baseline filtering
+                    # (e.g. a rule shared by low and moderate) still sees it.
+                    existing = kept_by_req[rid]
+                    for app in req.get("applicability", []):
+                        if app not in existing["applicability"]:
+                            existing["applicability"].append(app)
+                    continue
+                clone = dict(req)
+                clone["applicability"] = list(req.get("applicability", []))
+                kept_by_req[rid] = clone
+                seen_req.add(rid)
+                target["assessment-requirements"].append(clone)
+
+            # A control left with no requirement of its own needs a unique
+            # placeholder so the non-empty constraint holds.
+            if not target["assessment-requirements"]:
+                applicability = (
+                    original[0].get("applicability") if original else None
+                ) or [f"{product}-all"]
+                suffix = "shared-requirements" if original else "no-automated-check"
+                text = (
+                    "The requirements for this control are declared by another "
+                    "control in this catalog (requirement ids are unique per catalog)."
+                    if original
+                    else "This control has no automated checks. Manual assessment required."
+                )
+                target["assessment-requirements"].append({
+                    "id": f"{ctrl['id']}-{suffix}",
+                    "state": "Active",
+                    "text": text,
+                    "applicability": applicability,
+                })
+
+    if extra_rules:
+        if "rules" not in group_ids:
+            group_ids.add("rules")
+            groups.append({
+                "id": "rules",
+                "title": "Rules",
+                "description": "Rules selected outside the backing control files",
+            })
+        if f"{product}-all" not in app_ids:
+            app_ids.add(f"{product}-all")
+            app_groups.append({
+                "id": f"{product}-all",
+                "title": f"{product_display(product)} (all rules)",
+                "description": f"All ComplianceAsCode rules for {product_display(product)}",
+            })
+        applicability = [f"{product}-all"]
+        for rid in extra_rules:
+            if rid in seen_req:
+                continue
+            seen_req.add(rid)
+            controls.append({
+                "id": rid,
+                "title": rid,
+                "objective": f"Rule '{rid}' is satisfied",
+                "group": "rules",
+                "state": "Active",
+                "assessment-requirements": [{
+                    "id": rid,
+                    "state": "Active",
+                    "text": f"Rule '{rid}' MUST be verified",
+                    "applicability": applicability,
+                }],
+            })
+
+    primary = catalogs[0]["metadata"]
+    source_ids = ", ".join(c["metadata"]["id"] for c in catalogs)
+    metadata = {
+        # File is written as "<id>-catalog.yaml"; keep the id free of a
+        # "-catalog" suffix so it becomes "<product>-<profile>-catalog.yaml".
+        "id": f"{sanitize_id(product)}-{sanitize_id(resolved.name)}",
+        "type": "ControlCatalog",
+        "gemara-version": GEMARA_VERSION,
+        "description": (
+            f"Combined ControlCatalog for the '{resolved.name}' profile on "
+            f"{product_display(product)}: {source_ids}"
+            + (f", plus {len(extra_rules)} rule(s) outside those control files"
+               if extra_rules else "")
+            + ". Requirement ids are unique per catalog, as complyctl requires."
+        ),
+        "author": dict(COMPLIANCEASCODE_AUTHOR),
+        "version": primary.get("version") or "",
+        "date": _now_iso(),
+        "applicability-groups": app_groups or primary.get("applicability-groups", []),
+    }
+    return {
+        "metadata": metadata,
+        "title": resolved.title,
+        "groups": groups,
+        "controls": controls,
+    }
+
+
+def export_profiles_for_product(
+    product: str,
+    repo_root: Path,
+    build_dir: Path,
+    output_dir: Path,
+    profiles_want: Optional[set],
+    skip: set,
+    validate: bool,
+    verbose: bool,
+) -> Dict[str, int]:
+    """Translate every shipped profile of a product into the complytime-policies layout."""
+    prof_dir = build_dir / product / "profiles"
+    if not prof_dir.is_dir():
+        raise FileNotFoundError(
+            f"No resolved profiles at {prof_dir}. Build first: ./build_product {product}"
+        )
+
+    full_name = product_full_name(product)
+    catalogs_dir = output_dir / "governance" / "catalogs"
+    policies_dir = output_dir / "governance" / "policies"
+    bundles_dir = output_dir / "bundles"
+    for d in (catalogs_dir, policies_dir, bundles_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    build_data = BuildData(product, build_dir)
+    ensure_rule_variable_mapping(product, build_dir, repo_root)
+
+    # Parse every candidate profile up front: the shared fallback catalog must be
+    # built from the full rule universe (data stream, or the union of all
+    # profiles when no data stream exists), not from whichever frameworkless
+    # profile happens to come first.
+    resolved_profiles: List[Any] = []
+    for prof_path in sorted(prof_dir.glob("*.profile")):
+        resolved = read_resolved_profile(prof_path)
+        resolved_profiles.append((resolved, resolved.skip_reason(skip) is not None))
+
+    # A subset run (--profiles) rewrites the catalogs the wanted profiles use. A
+    # profile that shares one of those catalogs but is not rewritten would keep
+    # a Policy generated against the old catalog (a different benchmark version,
+    # different requirements). Regenerate every profile that shares a catalog
+    # with a wanted one, so the output tree is always internally consistent.
+    selected: Optional[set] = None
+    if profiles_want:
+        def catalog_keys(profile) -> set:
+            stems = profile_control_stems(product, repo_root, build_dir, profile)
+            return set(stems) or {"<rules>"}   # frameworkless -> shared rules catalog
+
+        eligible = [r for r, skipped_ in resolved_profiles if not skipped_]
+        touched: set = set()
+        for r in eligible:
+            if r.name in profiles_want:
+                touched |= catalog_keys(r)
+        selected = {r.name for r in eligible if catalog_keys(r) & touched}
+        also = sorted(selected - set(profiles_want))
+        if also:
+            print(f"  Also regenerating profiles that share a catalog with the "
+                  f"requested ones: {', '.join(also)}")
+
+    catalog_cache: Dict[str, Any] = {}   # stem -> (catalog, framework, req_ids)
+    catalog_stem_by_id: Dict[str, str] = {}
+    written_catalogs: set = set()
+    shared_rules_catalog: Optional[Dict[str, Any]] = None
+    stats = {"profiles": 0, "catalogs": 0, "skipped": 0}
+
+    def get_shared_rules_catalog() -> Dict[str, Any]:
+        nonlocal shared_rules_catalog
+        if shared_rules_catalog is None:
+            rule_ids = build_data.rule_universe(r for r, _ in resolved_profiles)
+            shared_rules_catalog = AllRulesCatalogBuilder(product, rule_ids).build()
+        return shared_rules_catalog
+
+    def write_catalog_once(catalog: Dict[str, Any]) -> None:
+        cid = catalog["metadata"]["id"]
+        if cid not in written_catalogs:
+            write_yaml(catalog, catalogs_dir / f"{cid}-catalog.yaml")
+            written_catalogs.add(cid)
+            stats["catalogs"] += 1
+
+    def ref_for(catalog: Dict[str, Any]) -> Dict[str, Any]:
+        cid = catalog["metadata"]["id"]
+        return {
+            "id": cid,
+            "title": catalog.get("title") or cid,
+            "version": catalog["metadata"].get("version") or "",
+            "url": f"file://../catalogs/{cid}-catalog.yaml",
+        }
+
+    for resolved, is_skipped in resolved_profiles:
+        if is_skipped:
+            stats["skipped"] += 1
+            continue
+        if selected is not None and resolved.name not in selected:
+            continue
+
+        # --- choose catalog(s) ---------------------------------------------
+        # Collect every framework catalog the profile is built from (BSI spans
+        # two control files; cui_enhanced -> cui and stig_gui -> stig inherit the
+        # parent's control file). A rule the profile selects but no framework
+        # catalog covers (OSPP's extras) is an "extra".
+        source_catalogs: List[Dict[str, Any]] = []
+        covered: set = set()
+        stems = profile_control_stems(product, repo_root, build_dir, resolved)
+        for stem in stems:
+            if stem not in catalog_cache:
+                catalog_cache[stem] = build_framework_catalog(
+                    product, repo_root, build_data, stem, validate
+                )
+            catalog, _framework, req_ids = catalog_cache[stem]
+            register_catalog_id(catalog_stem_by_id, catalog["metadata"]["id"], stem)
+            source_catalogs.append(catalog)
+            covered |= req_ids
+
+        uncovered = [r for r in resolved.rules if r not in covered]
+
+        # complyctl requires requirement ids to be globally unique across the
+        # catalogs of a bundle (and within a catalog). A profile therefore
+        # imports either a single shared catalog, or — when it needs several
+        # sources or has uncovered rules — one per-profile *merged* catalog with
+        # the requirement ids deduplicated (first source wins).
+        if not source_catalogs:
+            # Frameworkless profile: back it with the shared rules catalog, but
+            # supplement any rule the catalog does not contain (e.g. a partial
+            # data stream) so no plan is left unresolved.
+            shared = get_shared_rules_catalog()
+            shared_ids = catalog_requirement_ids(shared)
+            shared_missing = [r for r in resolved.rules if r not in shared_ids]
+            unique_catalogs = (
+                [merge_catalogs(product, resolved, [shared], shared_missing)]
+                if shared_missing else [shared]
+            )
+        elif len(source_catalogs) == 1 and not uncovered:
+            unique_catalogs = list(source_catalogs)
+        else:
+            unique_catalogs = [
+                merge_catalogs(product, resolved, source_catalogs, uncovered)
+            ]
+
+        bundle_stem = f"{sanitize_id(product)}-{sanitize_id(resolved.name)}"
+
+        # A subset run (--profiles) reuses an output directory that may still
+        # hold this profile's outputs from an earlier run, possibly under a
+        # different catalog layout (e.g. a merged per-profile catalog it no
+        # longer needs). Drop the profile's own previous outputs before
+        # rewriting them. Shared catalogs are overwritten when rewritten and
+        # other profiles' files are never touched.
+        if bundle_stem not in written_catalogs:
+            (catalogs_dir / f"{bundle_stem}-catalog.yaml").unlink(missing_ok=True)
+        (policies_dir / f"{bundle_stem}-policy.yaml").unlink(missing_ok=True)
+        (bundles_dir / f"{bundle_stem}.yaml").unlink(missing_ok=True)
+
+        for catalog in unique_catalogs:
+            write_catalog_once(catalog)
+
+        catalog_refs = [ref_for(c) for c in unique_catalogs]
+
+        # --- build + write policy ------------------------------------------
+        rules_with_params = pair_vars_to_rules(
+            resolved.rules, resolved.variables, build_data=build_data
+        )
+        policy = generate_profile_policy(
+            product, full_name, resolved, catalog_refs, rules_with_params
+        )
+        if validate:
+            errs = validate_policy(policy)
+            if errs:
+                sys.stderr.write(f"  [WARN] policy {resolved.name} validation:\n")
+                for e in errs:
+                    sys.stderr.write(f"    - {e}\n")
+
+        write_yaml(policy, policies_dir / f"{bundle_stem}-policy.yaml")
+        write_yaml(
+            {"layers": [
+                *[f"governance/catalogs/{c['metadata']['id']}-catalog.yaml"
+                  for c in unique_catalogs],
+                f"governance/policies/{bundle_stem}-policy.yaml",
+            ]},
+            bundles_dir / f"{bundle_stem}.yaml",
+        )
+        stats["profiles"] += 1
+        if verbose:
+            n_params = sum(1 for _, p in rules_with_params if p)
+            cat_ids = ",".join(c["metadata"]["id"] for c in unique_catalogs)
+            print(f"    {resolved.name:22} -> catalogs={cat_ids} "
+                  f"rules={len(resolved.rules)} uncovered={len(uncovered)} "
+                  f"params_on={n_params}")
+
+    return stats
+
+
+def validate_profile_request(
+    products: List[str], build_dir: Path, want: Optional[set], skip: set
+) -> List[str]:
+    """Return what is wrong with the requested products/profiles (empty = ok).
+
+    Runs BEFORE anything is written or deleted, so a typo or a missing build
+    cannot destroy a previously generated output tree and then fail.
+    """
+    problems: List[str] = []
+    if not products:
+        return ["no products given (--products is empty)"]
+    available: Dict[str, Dict[str, Any]] = {}
+    for product in products:
+        prof_dir = build_dir / product / "profiles"
+        if not prof_dir.is_dir():
+            problems.append(
+                f"{product}: no resolved profiles at {prof_dir}; build first: "
+                f"./build_product {product} --datastream"
+            )
+            continue
+        available[product] = {
+            path.stem: read_resolved_profile(path)
+            for path in sorted(prof_dir.glob("*.profile"))
+        }
+    for name in sorted(want or ()):
+        # A requested profile only has to be exportable on SOME requested
+        # product (e.g. stig exists for rhel but not for fedora).
+        statuses = {
+            product: (
+                "not a profile of this product" if name not in profiles
+                else profiles[name].skip_reason(skip)
+            )
+            for product, profiles in available.items()
+        }
+        if available and all(reason is not None for reason in statuses.values()):
+            detail = "; ".join(f"{p}: {r}" for p, r in statuses.items())
+            problems.append(f"profile {name!r} cannot be exported ({detail})")
+    return problems
+
+
+def run_profiles_mode(args: argparse.Namespace, products: List[str]) -> None:
+    """profiles mode entrypoint."""
+    output_dir = args.output_dir or DEFAULT_PROFILE_OUTPUT_DIR
+    skip = {s.strip() for s in args.skip.split(",") if s.strip()} | DEFAULT_PROFILE_SKIP
+    want = {s.strip() for s in args.profiles.split(",") if s.strip()} if args.profiles else None
+
+    problems = validate_profile_request(products, args.build_dir, want, skip)
+    if problems:
+        for problem in problems:
+            sys.stderr.write(f"ERROR: {problem}\n")
+        sys.stderr.write("Nothing was written or removed.\n")
+        sys.exit(1)
+
+    # Clean our generated subtrees so a changed profile set (e.g. a now-skipped
+    # profile) cannot leave stale policies/catalogs/bundles behind. A full run
+    # owns governance/ and bundles/ of --output-dir, so give it a directory of
+    # its own and export every product in one invocation. Only those two
+    # subdirs are removed, never the whole --output-dir, and only after the
+    # request above validated.
+    if not want:
+        for sub in ("governance", "bundles"):
+            d = output_dir / sub
+            if d.exists():
+                shutil.rmtree(d)
+
+    print("Exporting profiles to Gemara")
+    print(f"  Products:   {', '.join(products)}")
+    print(f"  Output dir: {output_dir}")
+
+    failed = []
+    exported = 0
+    for product in products:
+        print(f"\n[{product}]")
+        try:
+            s = export_profiles_for_product(
+                product, args.repo_root, args.build_dir, output_dir,
+                want, skip, args.validate, args.verbose,
+            )
+            exported += s["profiles"]
+            print(f"  profiles={s['profiles']}  catalogs={s['catalogs']}  skipped={s['skipped']}")
+        except FileNotFoundError as exc:
+            sys.stderr.write(f"  [SKIP] {exc}\n")
+            failed.append(product)
+        except Exception as exc:
+            sys.stderr.write(f"  [ERROR] {product}: {exc}\n")
+            if args.verbose:
+                import traceback
+                traceback.print_exc()
+            failed.append(product)
+
+    if failed:
+        sys.stderr.write(f"\nFailed/skipped products: {', '.join(failed)}\n")
+        sys.exit(1)
+    if exported == 0:
+        sys.stderr.write("\nERROR: no profile was exported.\n")
+        sys.exit(1)
+
+
 def write_metadata(
     output_dir: Path,
     all_stats: List[Dict[str, Any]],
@@ -415,19 +1174,31 @@ def write_metadata(
 def main() -> None:
     args = parse_args()
     products = [p.strip() for p in args.products.split(",") if p.strip()]
-    output_dir = args.output_dir
+
+    if args.mode == "profiles":
+        run_profiles_mode(args, products)
+        return
+
+    output_dir = args.output_dir or DEFAULT_OUTPUT_DIR
     include_mapping = not args.no_mapping
     include_guidance = not args.no_guidance
+    framework = get_framework(args.framework)
+    is_nist = framework.reference_type == "nist"
 
-    print("Exporting NIST 800-53 to Gemara format")
+    print(f"Exporting {framework.short_name} to Gemara format")
+    print(f"  Framework:  {args.framework} ({framework.key})")
     print(f"  Products:   {', '.join(products)}")
     print(f"  Output dir: {output_dir}")
 
-    oscal_catalog = load_oscal_catalog(args.oscal_catalog)
-    if oscal_catalog:
-        print(f"  OSCAL:      {args.oscal_catalog} (loaded)")
-    else:
-        print("  OSCAL:      not found — using control titles as objectives")
+    # OSCAL objective enrichment and the shared GuidanceCatalog are NIST-only
+    # (there is no OSCAL source for other frameworks — guidance is synthesized
+    # per product inside export_product instead).
+    oscal_catalog = load_oscal_catalog(args.oscal_catalog) if is_nist else None
+    if is_nist:
+        if oscal_catalog:
+            print(f"  OSCAL:      {args.oscal_catalog} (loaded)")
+        else:
+            print("  OSCAL:      not found — using control titles as objectives")
 
     gemara_schema = args.gemara_schema
     if args.validate:
@@ -456,9 +1227,12 @@ def main() -> None:
                 oscal_catalog,
                 output_dir,
                 include_mapping,
+                include_guidance,
                 args.validate,
                 gemara_schema,
                 args.verbose,
+                framework,
+                args.control,
             )
             all_stats.append(stats)
             print(
@@ -476,15 +1250,21 @@ def main() -> None:
                 import traceback
                 traceback.print_exc()
 
-    # GuidanceCatalog — generated once, platform-independent
+    # Shared GuidanceCatalog — NIST only (generated once, platform-independent,
+    # from OSCAL). Non-NIST frameworks emit a per-product guidance_catalog.yaml
+    # inside export_product instead.
     guidance_stats = None
-    if include_guidance and not oscal_catalog:
+    if include_guidance and not is_nist:
+        print("\n[guidance_catalog]")
+        print("  Per-product guidance_catalog.yaml written by each product above "
+              "(synthesized from the control file).")
+    elif include_guidance and is_nist and not oscal_catalog:
         print("\n[guidance_catalog]")
         print("  [SKIP] OSCAL catalog not available — guidance_catalog.yaml not generated")
         print("         To generate it, download the OSCAL data first:")
         print("           python3 utils/nist_sync/download_oscal.py")
         print(f"         Expected at: {args.oscal_catalog}")
-    elif include_guidance and oscal_catalog:
+    elif include_guidance and is_nist and oscal_catalog:
         print("\n[guidance_catalog]")
         try:
             guidance_stats = export_guidance(
