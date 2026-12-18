@@ -42,7 +42,7 @@ jobs:
     # Only run in the upstream repo, not in forks
     if: github.repository == 'ComplianceAsCode/content'
     container:
-      image: fedora:latest
+      image: registry.fedoraproject.org/fedora:latest
 
     steps:
       - name: Install system dependencies
