@@ -198,8 +198,20 @@ class PlaybookToRoleConverter():
 
             variables_to_add = {self._sanitize_tag(tag)
                                 for tag in task["tags"] if self._tag_is_valid_variable(tag)}
-            task["when"] = ["{varname} | bool".format(
-                varname=v) for v in sorted(variables_to_add)] + task["when"]
+            # One remediation can satisfy several independently selectable
+            # STIG requirements. Run it when any of those requirements is
+            # selected, while retaining the rule, severity and strategy gates.
+            stig_variables = sorted(v for v in variables_to_add
+                                    if v.startswith("DISA_STIG_"))
+            other_variables = sorted(variables_to_add - set(stig_variables))
+            conditions = ["{varname} | bool".format(varname=v)
+                          for v in other_variables]
+            if len(stig_variables) == 1:
+                conditions.insert(0, "{} | bool".format(stig_variables[0]))
+            elif stig_variables:
+                conditions.insert(0, " or ".join("({} | bool)".format(v)
+                                                for v in stig_variables))
+            task["when"] = conditions + task["when"]
             variables.update(variables_to_add)
 
             if not task["when"]:
