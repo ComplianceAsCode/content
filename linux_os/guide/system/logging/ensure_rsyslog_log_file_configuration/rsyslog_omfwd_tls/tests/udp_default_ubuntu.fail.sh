@@ -2,7 +2,7 @@
 # packages = rsyslog
 # platform = multi_platform_ubuntu
 # remediation = none
-# omfwd defaults to UDP, which sends plain text even with gtls and StreamDriverMode="1"
+# omfwd defaults to UDP, which sends plain text even with gtls and mode 1
 
 {{{ setup_rsyslog_remote_tls() }}}
 
