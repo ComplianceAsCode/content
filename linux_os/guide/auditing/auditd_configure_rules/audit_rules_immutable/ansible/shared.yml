@@ -20,7 +20,7 @@
 - name: {{{ rule_title }}} - Remove any -e option from the other Audit rules files so it cannot override -e 2
   ansible.builtin.lineinfile:
     path: "{{ item }}"
-    regexp: '^\s*-e\s+.*$'
+    regexp: '^[ \t]*-e.*$'
     state: absent
   loop: "{{ find_rules_d.files | map(attribute='path') | reject('equalto', '/etc/audit/rules.d/immutable.rules') | list }}"
 
@@ -47,8 +47,8 @@
         | selectattr('content', 'defined')
         | map(attribute='content')
         | map('b64decode')
-        | select('regex', '^[ \t]*-e[ \t]+2[ \t]*(?:\n[ \t]*(?:#[^\n]*)?)*\n?\Z', multiline=True)
-        | map('regex_findall', '^[ \t]*-e[ \t]+', multiline=True)
+        | select('regex', '^[ \t]*-e[ \t]*2[ \t]*(?:\n[ \t]*(?:#[^\n]*)?)*\n?\Z', multiline=True)
+        | map('regex_findall', '^[ \t]*-e', multiline=True)
         | map('length')
         | select('equalto', 1)
         | list
@@ -58,7 +58,7 @@
 - name: {{{ rule_title }}} - Remove any existing -e option from the target Audit config files
   ansible.builtin.lineinfile:
     path: "{{ item }}"
-    regexp: '^\s*-e\s+.*$'
+    regexp: '^[ \t]*-e.*$'
     state: absent
   loop:
     - "/etc/audit/audit.rules"
