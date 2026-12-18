@@ -1487,3 +1487,41 @@ Create a description text for rules that use the crypto_sub_policies template.
     {{{ key }}} = {{{ value }}}
     </pre>
 {{%- endmacro %}}
+
+
+{{#
+    Regular expressions that read an rsyslog action(...) the way rsyslog 8.2512 does. Double-quoted
+    strings with backslash escapes, # comments to the end of the line and /* */ comments are taken
+    as a whole, so a key inside them doesn't count and a ) inside them doesn't end the action.
+    rsyslog rejects single-quoted values in an action, so they aren't strings here. The expressions
+    work in OVAL (PCRE) and in Ansible (Python).
+
+rsyslog_action_token: one token of an action's parameter list. A # comment runs to the end of the
+line, so backtracking can't stop it early and reach a key inside it. The expressions avoid "<", so
+they can go into OVAL XML unescaped.
+#}}
+{{%- macro rsyslog_action_token() -%}}
+(?:"(?:[^"\\]|\\.)*"|#[^\n]*(?![^\n])|/\*[\s\S]*?\*/|/(?!\*)|[^"#/)])
+{{%- endmacro %}}
+
+
+{{#
+    From the start of a line to the ( of an action, past selectors and strings but not past a #.
+    Then a lookahead that skips an action inside a /* */ comment, which a */ follows before any /*.
+#}}
+{{%- macro rsyslog_action_start() -%}}
+^(?:[^#\n"]|"(?:[^"\\\n]|\\.)*")*?\baction\s*\((?![^*/]*(?:(?:\*(?!/)|/(?!\*))[^*/]*)*\*/)
+{{%- endmacro %}}
+
+
+{{#
+    From the start of an action's parameter list, a parameter outside strings and comments whose
+    key is key, in any case, and whose double-quoted value matches value_regex. The key starts the
+    list or follows whitespace or a /* */ comment, so a key such as queue.type isn't type.
+
+:param key: parameter name, such as streamdrivermode
+:param value_regex: regular expression for the value between the quotes
+#}}
+{{%- macro rsyslog_action_param(key, value_regex) -%}}
+(?:{{{ rsyslog_action_token() }}}*?(?:\s|/\*[\s\S]*?\*/))?(?i:{{{ key }}})\s*=\s*"{{{ value_regex }}}"
+{{%- endmacro %}}

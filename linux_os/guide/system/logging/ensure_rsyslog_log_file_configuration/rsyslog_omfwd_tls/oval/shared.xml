@@ -35,11 +35,9 @@
         <ind:behaviors singleline="true" />
         <ind:filepath operation="pattern match">^/etc/rsyslog\.(conf|d/.+\.conf)$</ind:filepath>
 {{%- if 'ubuntu' in product %}}
-        <!-- A selector such as *.* may come before action, spaces or a line break may come
-             before the parameters, and type may come after other parameters. The first
-             lookahead skips an action inside a /* */ comment, which a */ follows before any /*.
-             The subexpression is the whole parameter list. -->
-        <ind:pattern operation="pattern match">^[^#\n]*?\baction\s*\((?![^*/]*(?:(?:\*(?!/)|/(?!\*))[^*/]*)*\*/)(?=[^)]*?\b(?i:type)\s*=\s*"omfwd")([^)]*)\)</ind:pattern>
+        <!-- An action with type="omfwd" among its parameters, read as rsyslog reads it: strings and
+             # and /* */ comments are skipped as a whole. The subexpression is the parameter list. -->
+        <ind:pattern operation="pattern match">{{{ rsyslog_action_start() }}}(?={{{ rsyslog_action_param("type", "omfwd") }}})({{{ rsyslog_action_token() }}}*)\)</ind:pattern>
 {{%- else %}}
         <ind:pattern operation="pattern match">^\s*action\((?i)type(?-i)="omfwd"(.+?)\)</ind:pattern>
 {{%- endif %}}
@@ -50,10 +48,11 @@
 
     <!-- rsyslog on Ubuntu sends plain text with the default mode, 0, and over UDP, the default
          protocol, even with a TLS stream driver. It doesn't know a tls parameter, the
-         StreamDriver.Mode alias, or a legacy $ActionSendStreamDriverMode for these actions. -->
+         StreamDriver.Mode alias, or a legacy $ActionSendStreamDriverMode for these actions, and it
+         ignores a setting inside a comment. -->
     <ind:textfilecontent54_state id="state_{{{ rule_id }}}_tls"
         comment="TLS must be enabled via protocol=tcp and StreamDriverMode=1" version="1">
-        <ind:subexpression datatype="string" operation="pattern match">^(?=[\S\s]*?(?:^|\s)(?i:streamdrivermode)\s*=\s*"1")(?=[\S\s]*?(?:^|\s)(?i:protocol)\s*=\s*"tcp")</ind:subexpression>
+        <ind:subexpression datatype="string" operation="pattern match">^(?={{{ rsyslog_action_param("streamdrivermode", "1") }}})(?={{{ rsyslog_action_param("protocol", "tcp") }}})</ind:subexpression>
     </ind:textfilecontent54_state>
 {{%- else %}}
 
