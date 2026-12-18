@@ -34,7 +34,7 @@
 {{% else %}}
     <ind:pattern operation="pattern match">^[\s]*{{{ pam_section }}}[\s]+(required|sufficient)[\s]+pam_unix\.so.*$</ind:pattern>
 {{% endif %}}
-    <ind:instance datatype="int" operation="equals">1</ind:instance>
+    <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
   </ind:textfilecontent54_object>
   {{% endmacro %}}
 
