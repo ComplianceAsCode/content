@@ -75,3 +75,18 @@ exit "${XCCDF_RESULT_PASS}"
 {{% macro find_directories(find_parameters, fail_message, exclude_directories="", skip_rpm_owned_files=False) %}}
 {{{ find_command(find_parameters, fail_message, exclude_directories, skip_rpm_owned_files, find_type="-type d") }}}
 {{% endmacro %}}
+
+{{% macro sce_apt_acquire_option(option, enabled) -%}}
+{{%- set expected = "true" if enabled else "false" %}}
+{{{ bash_apt_acquire_views(option) }}}
+
+views=$(apt_acquire_views) || exit "$XCCDF_RESULT_ERROR"
+wrong=$(awk '$2 != "yes" || $3 != "{{{ expected }}}" {print $1}' <<< "$views")
+if [[ -z "$wrong" ]]; then
+    exit "$XCCDF_RESULT_PASS"
+fi
+
+wrong=${wrong/ssg-apt-check/all programs}
+echo "Acquire::{{{ option }}} is not explicitly set to {{% if enabled %}}an enabled{{% else %}}a disabled{{% endif %}} value for: ${wrong//$'\n'/, }"
+exit "$XCCDF_RESULT_FAIL"
+{{%- endmacro %}}
