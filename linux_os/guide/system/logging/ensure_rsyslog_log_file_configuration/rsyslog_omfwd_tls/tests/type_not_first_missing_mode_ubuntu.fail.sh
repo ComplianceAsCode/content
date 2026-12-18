@@ -1,0 +1,10 @@
+#!/bin/bash
+# packages = rsyslog
+# platform = multi_platform_ubuntu
+# remediation = none
+
+{{{ setup_rsyslog_remote_tls() }}}
+
+cat >> $RSYSLOG_CONF <<'EOF'
+*.* action(protocol="tcp" Target="remote.system.com" port="6514" type="omfwd" StreamDriver="gtls")
+EOF
