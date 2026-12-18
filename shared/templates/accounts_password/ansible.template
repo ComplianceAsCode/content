@@ -46,6 +46,13 @@
 {{% if product == 'sle16' %}}
 {{{ ansible_copy_distro_defaults('/usr/lib/security/pwquality.conf', pwquality_path, rule_title=rule_title) }}}
 {{% endif %}}
+{{% if VARIABLE == "dictcheck" %}}
+- name: {{{ rule_title }}} - Remove conflicting dictcheck assignments from the main configuration
+  ansible.builtin.lineinfile:
+    path: "{{{ pwquality_path }}}"
+    regexp: '^(?!dictcheck = {{ var_password_pam_dictcheck | string | regex_escape }}$)\s*dictcheck\s*=.*$'
+    state: absent
+{{% endif %}}
 
 - name: {{{ rule_title }}} - Ensure PAM variable {{{ VARIABLE }}} is set accordingly
   ansible.builtin.lineinfile:
