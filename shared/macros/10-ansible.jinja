@@ -135,6 +135,88 @@ value: :code:`Setting={{ varname1 }}`
 
 
 {{#
+  Check directory paths without following a symbolic link.
+
+:param loop_expression: YAML/Ansible expression used by loop
+:type loop_expression: str
+:param path_expression: Ansible expression for the path of each loop item
+:type path_expression: str
+:param register: Variable used to register the stat results
+:type register: str
+:param when: Optional list of Ansible conditions for each loop item
+:type when: list
+#}}
+{{%- macro ansible_check_directories_no_follow(
+        loop_expression, path_expression, register, when=[]) -%}}
+ansible.builtin.stat:
+  path: "{{ {{{ path_expression }}} }}"
+  follow: false
+loop: {{{ loop_expression }}}
+register: {{{ register }}}
+changed_when: false
+{{% if when %}}
+when:
+{{% for condition in when %}}
+  - {{{ condition }}}
+{{% endfor %}}
+{{% endif %}}
+{{%- endmacro -%}}
+
+
+{{#
+  Find regular files below previously checked directories, without following
+  symbolic links. The caller supplies a register variable for the results.
+  This macro intentionally does not supply a task name.
+
+:param directory_stats: Register variable from the directory stat task
+:type directory_stats: str
+:param register: Variable used to register the find results
+:type register: str
+#}}
+{{%- macro ansible_find_files_no_follow(
+        directory_stats, register) -%}}
+ansible.builtin.find:
+  paths: "{{ item.item }}"
+  file_type: file
+  recurse: true
+  follow: false
+  hidden: true
+loop: "{{ {{{ directory_stats }}}.results }}"
+register: {{{ register }}}
+changed_when: false
+when:
+  - item.stat.isdir | default(false)
+  - not (item.stat.islnk | default(false))
+{{%- endmacro -%}}
+
+
+{{#
+  Find directories below previously checked directories, without following
+  symbolic links.
+
+:param directory_stats: Register variable from the directory stat task
+:type directory_stats: str
+:param register: Variable used to register the find results
+:type register: str
+#}}
+{{%- macro ansible_find_directories_no_follow(
+        directory_stats, register) -%}}
+ansible.builtin.find:
+  paths: "{{ item.item }}"
+  file_type: directory
+  recurse: true
+  follow: false
+  hidden: true
+loop: "{{ {{{ directory_stats }}}.results }}"
+register: {{{ register }}}
+changed_when: false
+when:
+  - item.stat.isdir | default(false)
+  - not (item.stat.islnk | default(false))
+{{%- endmacro -%}}
+
+
+{{#
   A wrapper for adding one, unique line to a file. A regex must be specified
   to tell if the line is unique. This is helpful in configuration files where
   a single configuration parameter might have multiple values, but only one

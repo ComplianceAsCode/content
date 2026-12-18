@@ -25,7 +25,7 @@ if [ -e "{{{ aide_service_unit }}}" ] ; then
 {{% endif %}}
 else
 # create unit file for periodic aide database check
-cat > {{{ aide_service_unit }}} <<CHECKEOF
+{{% set aide_service_contents -%}}
 [Unit]
 Description=Aide Check
 Before={{{ aide_notify_service }}}
@@ -35,10 +35,13 @@ Type=forking
 ExecStart={{{ aide_bin_path }}} --check -r file:/var/log/aide-report.log
 [Install]
 WantedBy=multi-user.target
-CHECKEOF
+{{%- endset %}}
 
-chmod 0644 {{{ aide_service_unit }}}
-chown root:root {{{ aide_service_unit }}}
+{{{ find_python() }}}
+{{{ bash_file_descriptor_write_operation(
+    aide_service_unit | quote, '0644', aide_service_contents
+) }}}
+chown --no-dereference root:root {{{ aide_service_unit | quote }}}
 fi
 
 cat > {{{ aide_notify_unit }}} <<NOTIFYEOF

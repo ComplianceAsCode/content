@@ -3,17 +3,21 @@
 # strategy = restrict
 # complexity = medium
 # disruption = medium
-- name: "Read list of world and group writable system executables"
-  ansible.builtin.command: "find -L /bin /usr/bin /usr/local/bin /sbin /usr/sbin /usr/local/sbin /usr/libexec -perm /022 \\( -type l -o -type f \\)"
-  register: world_writable_library_files
-  changed_when: False
-  failed_when: False
-  check_mode: no
+- name: "Check system executable directories without following symbolic links"
+  {{{ ansible_check_directories_no_follow(
+      "['/bin', '/usr/bin', '/usr/local/bin', '/sbin', '/usr/sbin', '/usr/local/sbin', '/usr/libexec']",
+      'item', 'system_executable_directory_stats'
+  ) | indent(2) }}}
 
-- name: "Remove world/group writability of system executables"
+- name: "Find system executable files without following symbolic links"
+  {{{ ansible_find_files_no_follow(
+      'system_executable_directory_stats', 'system_executable_files_found'
+  ) | indent(2) }}}
+
+- name: "Remove group and other write permissions from system executables"
   ansible.builtin.file:
-    path: "{{ item }}"
-    mode: "go-w"
-    state: "file"
-  with_items: "{{ world_writable_library_files.stdout_lines }}"
-  when: world_writable_library_files.stdout_lines | length > 0
+    path: "{{ item.path }}"
+    mode: go-w
+    state: file
+    follow: false
+  loop: "{{ system_executable_files_found.results | selectattr('files', 'defined') | map(attribute='files') | flatten }}"

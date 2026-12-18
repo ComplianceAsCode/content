@@ -17,19 +17,22 @@
     # The "root" key would have these values: ["x", "0", "0", "root", "/root", "/bin/bash"]
 
 - name: Test for existence of home directories to avoid creating them, but only fixing ownership
-  ansible.builtin.stat:
-    path: '{{ item.value[4] }}'
-  register: path_exists
-  loop: '{{ local_users }}'
-  when:
-    - item.value[1]|int >= {{{ uid_min }}}
-    - item.value[1]|int != {{{ nobody_uid }}}
-    - item.value[4] != "/"
+  {{{ ansible_check_directories_no_follow(
+      '"{{ local_users }}"', 'item.value[4]', 'path_exists',
+      [
+          'item.value[1]|int >= ' ~ (uid_min|string),
+          'item.value[1]|int != ' ~ (nobody_uid|string),
+          'item.value[4] != "/"'
+      ]
+  ) | indent(2) }}}
 
 - name: Ensure interactive local users are the owners of their respective home directories
   ansible.builtin.file:
     path: '{{ item.0.value[4] }}'
     owner: '{{ item.0.value[1] }}'
+    follow: false
   loop: '{{ local_users|zip(path_exists.results)|list }}'
   when:
     - item.1.stat is defined and item.1.stat.exists
+    - item.1.stat.isdir | default(false)
+    - not (item.1.stat.islnk | default(false))
