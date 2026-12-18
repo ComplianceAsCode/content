@@ -24,7 +24,7 @@ def test_local_scenarios_filtered_by_platform_are_counted(tmp_path):
     counts = bt._process_local_tests(
         "rhel10", {}, tmp_path / "out" / "rule", tests_root)
 
-    assert counts.rendered == 0
+    assert counts.written == set()
     assert counts.filtered == 2
     assert counts.filtered_fail == 1
     assert counts.skipped_directories == 1
@@ -43,3 +43,30 @@ def test_scenario_stats_merge_sums_across_processes():
     assert first.rendered == 7
     assert first.filtered == 9
     assert first.rules_without_fail_scenario == ["rule_a", "rule_b"]
+
+
+def test_a_local_scenario_shadowing_a_templated_one_counts_once(tmp_path):
+    templated = bt._RuleTestCounts()
+    templated.count("correct_value.pass.sh", rendered=True, require_test_file=False)
+    local = bt._RuleTestCounts()
+    local.count("correct_value.pass.sh", rendered=True)
+
+    written = templated.written | local.written
+
+    assert len(written) == 1
+    assert len(templated.written & local.written) == 1
+
+
+def test_stats_reach_the_queue_when_a_worker_raises(tmp_path):
+    import multiprocessing
+    queue = multiprocessing.Queue()
+    resolved_root = tmp_path / "rhel10" / "rules"
+    resolved_root.mkdir(parents=True)
+
+    try:
+        bt._process_rules({}, tmp_path / "out", tmp_path / "templates",
+                          ["rule_with_no_json"], resolved_root, queue)
+    except FileNotFoundError:
+        pass
+
+    assert queue.get(timeout=10) is not None

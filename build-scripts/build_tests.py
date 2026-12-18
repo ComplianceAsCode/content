@@ -23,32 +23,28 @@ TESTS_CONFIG_NAME = "test_config.yml"
 
 
 class _RuleTestCounts:
-    """Test scenarios rendered and filtered for a single rule."""
+    """Test scenarios rendered and filtered for a single rule.
+
+    Rendered scenarios are kept as the set of file names written, not as a
+    count. A local scenario may share its name with a templated one and
+    overwrite it, which is allowed; the set makes that pair one output file
+    rather than two.
+    """
 
     def __init__(self) -> None:
-        self.rendered = 0
+        self.written = set()
         self.filtered = 0
-        self.rendered_fail = 0
         self.filtered_fail = 0
         self.skipped_directories = 0
-
-    def add(self, other: "_RuleTestCounts") -> None:
-        self.rendered += other.rendered
-        self.filtered += other.filtered
-        self.rendered_fail += other.rendered_fail
-        self.filtered_fail += other.filtered_fail
-        self.skipped_directories += other.skipped_directories
 
     def count(self, filename: str, rendered: bool, require_test_file: bool = True) -> None:
         if require_test_file and not _is_test_file(filename):
             return
-        is_fail = filename.endswith(".fail.sh")
         if rendered:
-            self.rendered += 1
-            self.rendered_fail += int(is_fail)
+            self.written.add(filename)
         else:
             self.filtered += 1
-            self.filtered_fail += int(is_fail)
+            self.filtered_fail += int(filename.endswith(".fail.sh"))
 
 
 class _ScenarioStats:
@@ -58,6 +54,7 @@ class _ScenarioStats:
         self.rendered = 0
         self.filtered_templated = 0
         self.filtered_local = 0
+        self.shadowed = 0
         self.skipped_directories = 0
         self.rules_without_fail_scenario = []
 
@@ -69,6 +66,7 @@ class _ScenarioStats:
         self.rendered += other.rendered
         self.filtered_templated += other.filtered_templated
         self.filtered_local += other.filtered_local
+        self.shadowed += other.shadowed
         self.skipped_directories += other.skipped_directories
         self.rules_without_fail_scenario.extend(other.rules_without_fail_scenario)
 
@@ -244,6 +242,9 @@ def _log_scenario_summary(stats: "_ScenarioStats", product: str) -> None:
                 "(%d templated, %d local), skipped %d directories",
                 product, stats.rendered, stats.filtered, stats.filtered_templated,
                 stats.filtered_local, stats.skipped_directories)
+    if stats.shadowed:
+        logger.info("%s: %d templated scenarios were overridden by a local scenario of the "
+                    "same name", product, stats.shadowed)
     if stats.rules_without_fail_scenario:
         logger.info("%s: %d selected rules render no failing-case scenario; "
                     "re-run with --log-level DEBUG to list them",
@@ -257,32 +258,41 @@ def _process_rules(env_yaml: Dict, output_path: pathlib.Path,
                    resolved_root: pathlib.Path, queue=None) -> None:
     product = resolved_root.parent.name
     stats = _ScenarioStats()
-    for rule_id in product_rules:
-        rule_file = resolved_root / f'{rule_id}.json'
+    # The stats are queued from a finally block: if this worker raises, the
+    # parent is waiting on one result per worker and would block forever.
+    try:
+        for rule_id in product_rules:
+            rule_file = resolved_root / f'{rule_id}.json'
 
-        with open(rule_file, "r") as file:
-            rendered_rule_obj = json.load(file)
-        rule_path = pathlib.Path(rendered_rule_obj["definition_location"])
-        rule_root = rule_path.parent
+            with open(rule_file, "r") as file:
+                rendered_rule_obj = json.load(file)
+            rule_path = pathlib.Path(rendered_rule_obj["definition_location"])
+            rule_root = rule_path.parent
 
-        rule_tests_root = rule_root / "tests"
-        rule_output_path = output_path / rule_id
-        rule_counts = _RuleTestCounts()
-        if rendered_rule_obj["template"] is not None:
-            templated = _process_templated_tests(env_yaml, rendered_rule_obj, templates_root,
-                                                 rule_output_path)
+            rule_tests_root = rule_root / "tests"
+            rule_output_path = output_path / rule_id
+            templated = _RuleTestCounts()
+            local = _RuleTestCounts()
+            if rendered_rule_obj["template"] is not None:
+                templated = _process_templated_tests(env_yaml, rendered_rule_obj, templates_root,
+                                                     rule_output_path)
+            if rule_tests_root.exists():
+                local = _process_local_tests(product, env_yaml, rule_output_path,
+                                             rule_tests_root)
+            # A local scenario may shadow a templated one of the same name. Count
+            # the union of the names written, so the pair is one output file.
+            written = templated.written | local.written
+            stats.rendered += len(written)
+            stats.shadowed += len(templated.written & local.written)
             stats.filtered_templated += templated.filtered
-            rule_counts.add(templated)
-        if rule_tests_root.exists():
-            local = _process_local_tests(product, env_yaml, rule_output_path, rule_tests_root)
             stats.filtered_local += local.filtered
             stats.skipped_directories += local.skipped_directories
-            rule_counts.add(local)
-        stats.rendered += rule_counts.rendered
-        if rule_counts.filtered_fail and not rule_counts.rendered_fail:
-            stats.rules_without_fail_scenario.append(rule_id)
-    if queue is not None:
-        queue.put(stats)
+            if (templated.filtered_fail + local.filtered_fail) and not any(
+                    name.endswith(".fail.sh") for name in written):
+                stats.rules_without_fail_scenario.append(rule_id)
+    finally:
+        if queue is not None:
+            queue.put(stats)
 
 
 def _get_rules_in_profile(built_profiles_root) -> Generator[str, None, None]:
@@ -330,9 +340,16 @@ def main() -> int:
     stats = _ScenarioStats()
     for _ in range(len(processes)):
         stats.merge(queue.get())
+    worker_failed = False
     for process in processes:
         process.join()
-    _log_scenario_summary(stats, resolved_rules_dir.parent.name)
+        if process.exitcode != 0:
+            worker_failed = True
+    if worker_failed:
+        logging.error("At least one test rendering worker failed. The summary is omitted "
+                      "because its counts would be incomplete.")
+    else:
+        _log_scenario_summary(stats, resolved_rules_dir.parent.name)
     # Write a file for CMake
     # So we don't have a dependency on a folder
     done_file = output_path / ".test_done"
