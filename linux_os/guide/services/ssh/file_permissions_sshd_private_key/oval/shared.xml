@@ -98,15 +98,24 @@
       <unix:oexec datatype="boolean">false</unix:oexec>
   {{% endcall %}}
 
-    <ind:textfilecontent54_object id="obj_dedicated_group_gid" version="1" comment="gid of the dedicated ssh key group">
-      {{% if product != 'rhcos4' -%}}
+    {{# The group is in /usr/lib/group on systems with nss-altfiles (rpm-ostree, bootc, CoreOS) #}}
+    <ind:textfilecontent54_object id="obj_dedicated_group_gid_etc" version="1" comment="gid of the dedicated ssh key group (from /etc/group)">
         <ind:filepath>/etc/group</ind:filepath>
-      {{%- else %}}
-        {{# CoreOS doesn't list all groups in /etc/group - that's probably related to the FS immutability #}}
-	<ind:filepath>/usr/lib/group</ind:filepath>
-      {{%- endif %}}
         <ind:pattern operation="pattern match">^{{{ dedicated_ssh_groupname }}}:[^:]*:([0-9]+):([a-z_][a-z0-9_-]*(\$,?)?)*$</ind:pattern>
         <ind:instance datatype="int" operation="equals">1</ind:instance>
+    </ind:textfilecontent54_object>
+
+    <ind:textfilecontent54_object id="obj_dedicated_group_gid_usr" version="1" comment="gid of the dedicated ssh key group (from /usr/lib/group)">
+        <ind:filepath>/usr/lib/group</ind:filepath>
+        <ind:pattern operation="pattern match">^{{{ dedicated_ssh_groupname }}}:[^:]*:([0-9]+):([a-z_][a-z0-9_-]*(\$,?)?)*$</ind:pattern>
+        <ind:instance datatype="int" operation="equals">1</ind:instance>
+    </ind:textfilecontent54_object>
+
+    <ind:textfilecontent54_object id="obj_dedicated_group_gid" version="1" comment="gid of the dedicated ssh key group (from /etc/group or /usr/lib/group)">
+      <set>
+        <object_reference>obj_dedicated_group_gid_etc</object_reference>
+        <object_reference>obj_dedicated_group_gid_usr</object_reference>
+      </set>
     </ind:textfilecontent54_object>
 
     <!-- variable storing count of all group names - including duplicates -->
