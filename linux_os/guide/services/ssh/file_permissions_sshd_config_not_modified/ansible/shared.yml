@@ -4,10 +4,82 @@
 # complexity = low
 # disruption = low
 
-- name: "{{{ rule_title }}} - Restore ownership of openssh-server files"
-  ansible.builtin.command: rpm --setugids openssh-server
+# Ignore content, size and timestamps: configuration files can legitimately differ
+# from the packaged contents. Ghost files are also excluded by this rule's check.
+# Disable package verification scripts to keep the probe read-only, including
+# in check mode. Missing files and verification errors cannot be repaired here.
+- name: "{{{ rule_title }}} - Verify ownership and permissions of OpenSSH server package"  # noqa: command-instead-of-module
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - --verify
+      - --nodeps
+      - --nosignature
+      - --noscripts
+      - --nofiledigest
+      - --nosize
+      - --nomtime
+      - --nordev
+      - --nocaps
+      - --nolinkto
+      - --noghost
+      - openssh-server
+  register: file_permissions_sshd_config_not_modified_verify
+  changed_when: false
+  check_mode: false
+  failed_when: >-
+    file_permissions_sshd_config_not_modified_verify.rc not in [0, 1] or
+    file_permissions_sshd_config_not_modified_verify.stderr | length > 0 or
+    (file_permissions_sshd_config_not_modified_verify.rc == 1 and
+     file_permissions_sshd_config_not_modified_verify.stdout_lines | length == 0) or
+    (file_permissions_sshd_config_not_modified_verify.stdout_lines |
+     reject('match', '^[.][M.][.][.][.][U.][G.][.][.] ') | list | length > 0)
+
+# The package module cannot restore RPM-owned file ownership or permissions.
+- name: "{{{ rule_title }}} - Restore ownership of openssh-server files"  # noqa: command-instead-of-module
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - --setugids
+      - openssh-server
+  when: file_permissions_sshd_config_not_modified_verify.stdout_lines | select('match', '^.....(U.|.G)') | list | length > 0
   changed_when: true
 
-- name: "{{{ rule_title }}} - Restore permissions of openssh-server files"
-  ansible.builtin.command: rpm --setperms openssh-server
+# Restoring ownership can clear setuid/setgid bits, so also restore modes after
+# an ownership repair even when the initial verification found no mode mismatch.
+- name: "{{{ rule_title }}} - Restore permissions of openssh-server files"  # noqa: command-instead-of-module
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - --setperms
+      - openssh-server
+  when: >-
+    file_permissions_sshd_config_not_modified_verify.stdout_lines | select('match', '^.M') | list | length > 0 or
+    file_permissions_sshd_config_not_modified_verify.stdout_lines | select('match', '^.....(U.|.G)') | list | length > 0
   changed_when: true
+
+# RPM's M flag also includes file type mismatches, which setperms cannot fix.
+# Confirm that restoration succeeded rather than silently leaving such drift.
+- name: "{{{ rule_title }}} - Confirm ownership and permissions of OpenSSH server package"  # noqa: command-instead-of-module
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - --verify
+      - --nodeps
+      - --nosignature
+      - --noscripts
+      - --nofiledigest
+      - --nosize
+      - --nomtime
+      - --nordev
+      - --nocaps
+      - --nolinkto
+      - --noghost
+      - openssh-server
+  register: file_permissions_sshd_config_not_modified_verify_after
+  changed_when: false
+  failed_when: >-
+    file_permissions_sshd_config_not_modified_verify_after.rc != 0 or
+    file_permissions_sshd_config_not_modified_verify_after.stdout | length > 0 or
+    file_permissions_sshd_config_not_modified_verify_after.stderr | length > 0
+  when: not ansible_check_mode
