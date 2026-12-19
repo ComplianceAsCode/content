@@ -13,6 +13,8 @@
 
 - name: "{{{ rule_title }}}: Configure immutable login UIDs in /etc/audit/audit.rules"
   ansible.builtin.lineinfile:
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
+    firstmatch: true
     path: '/etc/audit/audit.rules'
     line: '--loginuid-immutable'
     regexp: '^\s*--loginuid-immutable\s*$'
@@ -31,6 +33,8 @@
 
     - name: "{{{ rule_title }}}: set immutable login UIDS in /etc/audit/rules.d/immutable.rules"
       ansible.builtin.lineinfile:
+        insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
+        firstmatch: true
         path: '/etc/audit/rules.d/immutable.rules'
         line: '--loginuid-immutable'
         regexp: '^\s*--loginuid-immutable\s*$'
@@ -38,3 +42,5 @@
         create: true
       when: immutable_found_in_rules_d is defined and immutable_found_in_rules_d.matched == 0
   when: auditctl_used is defined and auditctl_used.matched == 0
+
+{{{ ansible_audit_preserve_immutable_order("['/etc/audit/audit.rules'] if auditctl_used.matched >= 1 else ((immutable_found_in_rules_d.files | map(attribute='path') | list) if immutable_found_in_rules_d.matched > 0 else ['/etc/audit/rules.d/immutable.rules'])") }}}

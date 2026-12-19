@@ -21,6 +21,8 @@
 
 - name: Add Audit -f option into /etc/audit/rules.d/immutable.rules and /etc/audit/audit.rules
   ansible.builtin.lineinfile:
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
+    firstmatch: true
     path: "{{ item }}"
     create: True
     mode: "0600"

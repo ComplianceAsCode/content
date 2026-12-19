@@ -33,6 +33,8 @@
 
 - name: Update /etc/audit/rules.d/privileged.rules to audit privileged functions
   ansible.builtin.lineinfile:
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
+    firstmatch: true
     path: /etc/audit/rules.d/privileged.rules
     line: "{{  item.rule  }}"
     regexp: "{{ item.regex }}"
@@ -46,6 +48,8 @@
 
 - name: Update /etc/audit/audit.rules to audit privileged functions
   ansible.builtin.lineinfile:
+    insertbefore: '^[ \t]*-e[ \t]*2[ \t]*(?:#[^\r\n]*)?\r?$'
+    firstmatch: true
     path: /etc/audit/audit.rules
     line: "{{  item.rule  }}"
     regexp: "{{ item.regex }}"
@@ -57,12 +61,16 @@
   register: auditctl_audit_rules_privilege_function_update_result
   with_items: "{{ suid_audit_rules }}"
 
+
+{{{ ansible_audit_preserve_immutable_order("['/etc/audit/rules.d/privileged.rules', '/etc/audit/audit.rules']", result="suid_order_update", when="'auditd.service' in ansible_facts.services or 'augenrules.service' in ansible_facts.services") }}}
+
 {{%- if product in ['sle12', 'sle15', 'slmicro5', 'slmicro6'] %}}
 - name: Restart auditd.service
   ansible.builtin.systemd:
     name: auditd.service
     state: restarted
-{{%- else %}} # restarting auditd through systemd doesn't work, see: https://access.redhat.com/solutions/5515011
+{{%- else %}}
+# restarting auditd through systemd doesn't work, see: https://access.redhat.com/solutions/5515011
 # noqa command-instead-of-module: auditd sets RefuseManualStop=yes, so the service/systemd
 # modules cannot restart it; the SysV 'service auditd restart' wrapper is the supported method.
 - name: Restart Auditd  # noqa: command-instead-of-module
@@ -71,6 +79,6 @@
 {{%- endif %}}
   when:
     - augenrules_audit_rules_privilege_function_update_result.changed or
-      auditctl_audit_rules_privilege_function_update_result.changed
+      auditctl_audit_rules_privilege_function_update_result.changed or suid_order_update.changed
     - ('auditd.service' in ansible_facts.services and
         ansible_facts.services['auditd.service'].state == 'running')
