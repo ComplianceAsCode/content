@@ -4,7 +4,7 @@
 # complexity = low
 # disruption = low
 
-{{% if "rhel" in families %}}
+{{% if "rhel" in families or product in ["ol8", "ol9"] %}}
 - name: Create the systemd configuration drop-in directory
   ansible.builtin.file:
     path: /etc/systemd/system.conf.d

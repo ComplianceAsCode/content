@@ -9,7 +9,7 @@ title: 'Configure OpenSSL library to use System Crypto Policy'
   {{%- set openssl_cnf_path="/etc/pki/tls/openssl.cnf" %}}
 {{%- endif %}}
 
-{{% if "rhel" in families or product in ["fedora", "ol9"] %}}
+{{% if "rhel" in families or product in ["fedora", "ol8", "ol9"] %}}
     {{% set include_directive = ".include = /etc/crypto-policies/back-ends/opensslcnf.config" %}}
 {{% else %}}
     {{% set include_directive = ".include /etc/crypto-policies/back-ends/opensslcnf.config" %}}
@@ -44,6 +44,7 @@ references:
     ospp: FCS_CKM.1,FCS_CKM.1.1,FCS_CKM.2,FCS_COP.1/ENCRYPT,FCS_COP.1/HASH,FCS_COP.1/SIGN,FCS_COP.1/KEYHMAC,FCS_TLSC_EXT.1,FCS_TLSC_EXT.1.1
     pcidss: Req-2.2
     srg: SRG-OS-000250-GPOS-00093
+    stigid@ol8: OL08-00-010293
 
 ocil_clause: |-
     the OpenSSL config file doesn't contain the whole section,

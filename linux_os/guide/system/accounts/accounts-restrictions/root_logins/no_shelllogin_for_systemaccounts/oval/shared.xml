@@ -2,7 +2,7 @@
   <definition class="compliance" id="no_shelllogin_for_systemaccounts" version="3">
     {{{ oval_metadata("The root account is the only system account that should have
       a login shell.", rule_title=rule_title) }}}
-{{% if product in ["rhel9", "rhel10"] %}}
+{{% if product in ["ol8", "ol9", "rhel9", "rhel10"] %}}
     <criteria>
       <criterion comment="Test shell defined for system UIDs"
       test_ref="test_shell_defined_system_uid_range" />
@@ -137,7 +137,7 @@
   <!-- Get all /etc/passwd entries having shell defined as OVAL object -->
   <ind:textfilecontent54_object id="object_etc_passwd_entries" version="1">
     <ind:filepath>/etc/passwd</ind:filepath>
-{{% if product in ["rhel9", "rhel10"] %}}
+{{% if product in ["ol8", "ol9", "rhel9", "rhel10"] %}}
     <ind:pattern operation="pattern match">^(?!(?:root|halt|sync|shutdown):).*:x:([\d]+):[\d]+:[^:]*:[^:]*:(?![^:]*?(?:nologin|false)$).*$</ind:pattern>
 {{% elif "ubuntu" in product or "sle" in product or "slmicro" in product %}}
     <ind:pattern operation="pattern match">^(?!root).*:x:([\d]+):[\d]+:[^:]*:[^:]*:(?!\/usr\/sbin\/nologin|\/sbin\/nologin|\/bin\/sync|\/sbin\/shutdown|\/sbin\/halt|\/bin\/false|\/usr\/bin\/false).*$</ind:pattern>
@@ -147,8 +147,8 @@
     <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
   </ind:textfilecontent54_object>
 
-{{% if product in ["rhel9", "rhel10"] %}}
-  <!-- RHEL 9 and RHEL 10 define system accounts as nonexempt accounts with UIDs 1 through 999. -->
+{{% if product in ["ol8", "ol9", "rhel9", "rhel10"] %}}
+  <!-- OL9, RHEL 9, and RHEL 10 define system accounts as nonexempt accounts with UIDs 1 through 999. -->
   <ind:textfilecontent54_test state_operator="OR" id="test_shell_defined_system_uid_range"
   check="all" check_existence="any_exist" comment="System UIDs having shell set"
   version="1">
