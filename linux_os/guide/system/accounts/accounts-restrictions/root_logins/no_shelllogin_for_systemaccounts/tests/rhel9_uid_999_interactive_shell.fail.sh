@@ -1,5 +1,5 @@
 #!/bin/bash
-# platform = Red Hat Enterprise Linux 9
+# platform = Red Hat Enterprise Linux 9,Oracle Linux 9
 
 # Reuse the existing mail account so remediation can change its shell after the scan.
 usermod --shell /bin/bash mail

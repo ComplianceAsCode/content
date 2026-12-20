@@ -3,7 +3,7 @@ policy: 'Oracle Linux 9 Security Technical Implementation Guide'
 title: 'Oracle Linux 9 Security Technical Implementation Guide'
 id: stig_ol9
 source: https://www.cyber.mil/stigs/downloads/
-version: V1R6
+version: V1R7
 reference_type: stigid
 product: ol9
 
@@ -48,8 +48,8 @@ controls:
     - id: OL09-00-000090
       levels:
           - medium
-      title: OL 9 must display the Standard Mandatory DOD Notice and Consent Banner before granting local
-          or remote access to the system via a command line user logon.
+      title: OL 9 must display the Standard Mandatory DoW Notice and Consent Banner before granting
+          local or remote access to the system via a command line user logon.
       rules:
           - banner_etc_issue
           - login_banner_text=dod_default
@@ -107,7 +107,7 @@ controls:
     - id: OL09-00-001115
       levels:
           - medium
-      title: OL 9 must require a boot loader superuser password.
+      title: OL 9 must require authentication upon booting into single-user and maintenance modes.
       rules:
           - grub2_password
       status: automated
@@ -583,7 +583,7 @@ controls:
     - id: OL09-00-002000
       levels:
           - medium
-      title: OL 9 file system automount function must be disabled unless required.
+      title: The OL 9 file system automounter must be disabled.
       rules:
           - service_autofs_disabled
       status: automated
@@ -1688,8 +1688,8 @@ controls:
     - id: OL09-00-000256
       levels:
           - medium
-      title: OL 9 must display the Standard Mandatory DOD Notice and Consent Banner before granting local
-          or remote access to the system via a SSH logon.
+      title: OL 9 must display the Standard Mandatory DoW Notice and Consent Banner before granting
+          local or remote access to the system via a SSH logon.
       rules:
           - sshd_enable_warning_banner
       status: automated
@@ -1737,8 +1737,9 @@ controls:
     - id: OL09-00-000261
       levels:
           - high
-      title: OL 9 must implement DOD-approved encryption ciphers to protect the confidentiality of SSH
-          client connections.
+      title: OL 9 SSH client must be configured to use only DoW-approved encryption ciphers
+          employing FIPS 140-3 validated cryptographic hash algorithms to protect the
+          confidentiality of SSH client connections.
       rules:
           - harden_sshd_ciphers_openssh_conf_crypto_policy
           - sshd_approved_ciphers=stig_ol9
@@ -1758,8 +1759,9 @@ controls:
     - id: OL09-00-000262
       levels:
           - high
-      title: OL 9 SSH client must be configured to use only Message Authentication Codes (MACs) employing
-          FIPS 140-3 validated cryptographic hash algorithms.
+      title: OL 9 SSH client must be configured to use only DoW-approved Message Authentication
+          Codes (MACs) employing FIPS 140-3 validated cryptographic hash algorithms to protect the
+          confidentiality of SSH client connections.
       status: automated
       rules:
           - harden_sshd_macs_openssh_conf_crypto_policy
@@ -1937,8 +1939,9 @@ controls:
     - id: OL09-00-002150
       levels:
           - medium
-      title: OL 9 must be configured to enable the display of the Standard Mandatory DOD Notice and Consent
-          Banner before granting local or remote access to the system via a graphical user logon.
+      title: OL 9 must be configured to enable the display of the Standard Mandatory DoW Notice and
+          Consent Banner before granting local or remote access to the system via a graphical user
+          logon.
       rules:
           - dconf_gnome_banner_enabled
       status: automated
@@ -1946,8 +1949,8 @@ controls:
     - id: OL09-00-002151
       levels:
           - medium
-      title: OL 9 must display the Standard Mandatory DOD Notice and Consent Banner before granting local
-          or remote access to the system via a graphical user logon.
+      title: OL 9 must display the Standard Mandatory DoW Notice and Consent Banner before granting
+          local or remote access to the system via a graphical user logon.
       rules:
           - dconf_gnome_login_banner_text
           - dconf_login_banner_text=dod_default
@@ -2196,19 +2199,20 @@ controls:
     - id: OL09-00-001095
       levels:
           - medium
-      title: OL 9 user account passwords for new users or password changes must have a 60-day maximum
-          password lifetime restriction in /etc/login.defs.
+      title: OL 9 user account passwords for new users or password changes must have a 180-day
+          maximum password lifetime restriction in /etc/login.defs.
       rules:
           - accounts_maximum_age_login_defs
+          - var_accounts_maximum_age_login_defs=180
       status: automated
 
     - id: OL09-00-001100
       levels:
           - medium
-      title: OL 9 user account passwords must have a 60-day maximum password lifetime restriction.
+      title: OL 9 user account passwords must have a 180-day maximum password lifetime restriction.
       rules:
           - accounts_password_set_max_life_existing
-          - var_accounts_maximum_age_login_defs=60
+          - var_accounts_maximum_age_login_defs=180
       status: automated
 
     - id: OL09-00-003052
@@ -2885,7 +2889,7 @@ controls:
           path (which includes status information) to an accepted trust anchor.
       rules:
           - sssd_has_trust_anchor
-      status: automated
+      status: manual
 
     - id: OL09-00-000910
       levels:
@@ -3234,7 +3238,7 @@ controls:
       title: OL 9 must allow only the information system security manager (ISSM) (or individuals or roles
           appointed by the ISSM) to select which auditable events are to be audited.
       rules:
-          - file_permissions_audit_configuration
+          - file_permissions_audit_configuration_stig
       status: automated
 
     - id: OL09-00-000810
@@ -3816,7 +3820,7 @@ controls:
     - id: OL09-00-002421
       levels:
           - high
-      title: OL 9 must implement DOD-approved encryption in the bind package.
+      title: OL 9 must implement DoW-approved encryption in the bind package.
       rules:
           - configure_bind_crypto_policy
       status: automated
@@ -3824,8 +3828,37 @@ controls:
     - id: OL09-00-900140
       levels:
           - medium
-      title: OL 9 must only allow the use of DOD PKI-established certificate authorities for authentication
-          in the establishment of protected sessions to OL 9.
+      title: OL 9 must only allow the use of DoW PKI-established certificate authorities (CAs) for
+          authentication in the establishment of protected sessions to OL 9.
       rules:
           - only_allow_dod_certs
       status: supported
+
+    - id: OL09-00-000696
+      levels:
+          - medium
+      title: OL 9 must audit all uses of the useradd command.
+      rules:
+          - audit_rules_privileged_commands_useradd
+      status: automated
+
+    - id: OL09-00-002376
+      levels:
+          - medium
+      title: OL 9 must terminate idle user sessions.
+      rules:
+          - logind_session_timeout
+          - var_logind_session_timeout=10_minutes
+      status: automated
+      notes: |-
+          For cloud hosted systems where "ClientAliveInterval" (V-271710) is configured,
+          this setting is not applicable.
+
+    - id: OL09-00-002424
+      levels:
+          - high
+      title: OL9 must implement DoW-approved encryption in the OpenSSL package.
+      rules:
+          - configure_openssl_crypto_policy
+          - configure_openssl_crypto_policy.severity=high
+      status: automated
