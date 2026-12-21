@@ -13,6 +13,13 @@
     value: true
     create: False
 {{% elif 'ubuntu' in product %}}
+- name: "{{{ rule_title }}} - Reset APT Cleanup Helper Facts"
+  ansible.builtin.set_fact:
+    apt_cleanup_directives:
+      - Unattended-Upgrade::Remove-Unused-Dependencies
+      - Unattended-Upgrade::Remove-Unused-Kernel-Packages
+    apt_unattended_upgrades_uncommented: ""
+
 - name: "{{{ rule_title }}} - Find APT Configuration Drop-in Files"
   ansible.builtin.find:
     paths: /etc/apt/apt.conf.d
@@ -23,23 +30,62 @@
 
 - name: "{{{ rule_title }}} - Comment Out Conflicting APT Drop-in Directives"
   ansible.builtin.replace:
-    path: "{{ item.path }}"
-    regexp: '(?im)(^[ \t]*|(?<=;)[ \t]*)(Unattended-Upgrade::Remove-Unused-(?:Dependencies|Kernel-Packages)(?:=|[ \t]+)[^;\n]*;?)'
+    path: "{{ item.0.path }}"
+    regexp: '(?m)^((?:[^/#\n]|/(?![/*])|/\*[^*]*(?:\*(?!/)[^*]*)*\*/)*?(?:(?<=^)|(?<=[ \t;])|(?<=\*/)))((?i:{{ item.1 }})(?:=|[ \t]+)(?:[^;/*#\n]|/(?![/*])|\*(?!/))*;?)(?!(?s:(?:(?!/\*).)*?\*/))'
     replace: '\1/* \2 */'
-  loop: "{{ apt_conf_d_files.files }}"
+  loop: "{{ apt_conf_d_files.files | product(apt_cleanup_directives) | list }}"
   loop_control:
-    label: "{{ item.path }}"
+    label: "{{ item.0.path }} - {{ item.1 }}"
+
+- name: "{{{ rule_title }}} - Check Whether 50unattended-upgrades Exists"
+  ansible.builtin.stat:
+    path: /etc/apt/apt.conf.d/50unattended-upgrades
+  register: apt_unattended_upgrades_file
+
+- name: "{{{ rule_title }}} - Create 50unattended-upgrades With Cleanup Directives"
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/50unattended-upgrades
+    content: |
+      Unattended-Upgrade::Remove-Unused-Dependencies "true";
+      Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+    mode: '0644'
+  when: not apt_unattended_upgrades_file.stat.exists or apt_unattended_upgrades_file.stat.size == 0
+
+- name: "{{{ rule_title }}} - Comment Out Conflicting Directives in 50unattended-upgrades"
+  ansible.builtin.replace:
+    path: /etc/apt/apt.conf.d/50unattended-upgrades
+    regexp: '(?m)^((?:[^/#\n]|/(?![/*])|/\*[^*]*(?:\*(?!/)[^*]*)*\*/)*?(?:(?<=^)|(?<=[ \t;])|(?<=\*/)))(?!(?i:{{ item }})(?:=|[ \t]+)"(?:yes|true|1)";)((?i:{{ item }})(?:=|[ \t]+)(?:[^;/*#\n]|/(?![/*])|\*(?!/))*;?)(?!(?s:(?:(?!/\*).)*?\*/))'
+    replace: '\1/* \2 */'
+  loop: "{{ apt_cleanup_directives }}"
+  when:
+    - apt_unattended_upgrades_file.stat.exists
+    - apt_unattended_upgrades_file.stat.size > 0
+
+- name: "{{{ rule_title }}} - Read 50unattended-upgrades Content"
+  ansible.builtin.slurp:
+    src: /etc/apt/apt.conf.d/50unattended-upgrades
+  register: apt_unattended_upgrades_slurp
+  when:
+    - apt_unattended_upgrades_file.stat.exists
+    - apt_unattended_upgrades_file.stat.size > 0
+
+- name: "{{{ rule_title }}} - Strip Block Comments From 50unattended-upgrades Content"
+  ansible.builtin.set_fact:
+    apt_unattended_upgrades_uncommented: '{{ apt_unattended_upgrades_slurp.content | b64decode | regex_replace("(?s)/[*].*?[*]/", "/* */") }}'
+  when:
+    - apt_unattended_upgrades_file.stat.exists
+    - apt_unattended_upgrades_file.stat.size > 0
 
 - name: "{{{ rule_title }}} - Ensure APT Removes Previous Package Versions"
-  ansible.builtin.lineinfile:
+  ansible.builtin.replace:
     path: /etc/apt/apt.conf.d/50unattended-upgrades
-    regexp: '(?i)^\s*(?://|#)?\s*{{ item }}(?![-\w]).*$'
-    line: '{{ item }} "true";'
-    create: true
-    mode: '0644'
-  loop:
-    - Unattended-Upgrade::Remove-Unused-Dependencies
-    - Unattended-Upgrade::Remove-Unused-Kernel-Packages
+    regexp: '(?s)\A(.*?)\n*\Z'
+    replace: '\1\n{{ item }} "true";\n'
+  loop: "{{ apt_cleanup_directives }}"
+  when:
+    - apt_unattended_upgrades_file.stat.exists
+    - apt_unattended_upgrades_file.stat.size > 0
+    - not (apt_unattended_upgrades_uncommented is search('^[ \t]*(?i:' ~ item ~ ')(?:=|[ \t]+)"(?:yes|true|1)";', multiline=True))
 {{% else %}}
 - name: "{{{ rule_title }}} - Ensure {{{ pkg_manager | upper }}} Removes Previous Package Versions"
   ansible.builtin.lineinfile:
