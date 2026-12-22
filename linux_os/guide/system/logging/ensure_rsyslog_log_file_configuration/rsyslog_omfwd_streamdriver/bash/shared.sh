@@ -7,12 +7,20 @@
 # Read each file as rsyslog does: double-quoted strings with backslash escapes, # comments to the
 # end of the line and /* */ comments. In each action(...) with type="omfwd" among its parameters,
 # a StreamDriver outside strings and comments whose value isn't gtls or ossl becomes gtls, and an
-# action without one gets StreamDriver="gtls" after "(". Everything else is copied unchanged, and
-# a file is only written when it changes.
+# action without one gets StreamDriver="gtls" after "(". Everything else is copied unchanged.
+# The new content goes to a temporary file beside the real one, which replaces it only when it
+# differs and in one step, so a failure at any point leaves the original as it was. The temporary
+# name doesn't end in .conf, so rsyslog never reads it. A failure makes the fix exit nonzero.
+omfwd_streamdriver_failed=""
 for file in /etc/rsyslog.conf /etc/rsyslog.d/*.conf; do
     [ -f "$file" ] || continue
-    tmp=$(mktemp)
-    awk '
+    target=$(readlink -f "$file")
+    if ! tmp=$(mktemp "$target.XXXXXX"); then
+        echo "Can't create a temporary file beside $target, so it's unchanged" >&2
+        omfwd_streamdriver_failed=1
+        continue
+    fi
+    if awk '
     function skip_string(p,   q, c) {
         for (q = p + 1; q <= n; q++) {
             c = substr(text, q, 1)
@@ -91,12 +99,21 @@ for file in /etc/rsyslog.conf /etc/rsyslog.d/*.conf; do
             i++
         }
         printf "%s", out substr(text, last)
-    }' "$file" > "$tmp"
-    if ! cmp -s "$tmp" "$file"; then
-        cat "$tmp" > "$file"
+    }' "$target" > "$tmp" && { [ -s "$tmp" ] || [ ! -s "$target" ]; }; then
+        if cmp -s "$tmp" "$target"; then
+            rm -f "$tmp"
+        elif ! { chown --reference="$target" "$tmp" && chmod --reference="$target" "$tmp" && mv -f "$tmp" "$target"; }; then
+            echo "Can't replace $target, so it's unchanged" >&2
+            rm -f "$tmp"
+            omfwd_streamdriver_failed=1
+        fi
+    else
+        echo "Can't write the new content of $target, so it's unchanged" >&2
+        rm -f "$tmp"
+        omfwd_streamdriver_failed=1
     fi
-    rm -f "$tmp"
 done
+[ -z "$omfwd_streamdriver_failed" ]
 {{%- else %}}
 {{%- set stream_driver = "ossl" %}}
 
