@@ -84,7 +84,7 @@ ocil: |-
     {{% elif 'ubuntu' in product or 'debian' in product -%}}
     <pre>auditctl -l | grep -E '(/etc/issue|/etc/issue.net|/etc/hosts|/etc/networks|/etc/network/)'</pre>
     {{% elif product in ['opensuse16', 'sle16', 'slmicro6'] %}}
-    auditctl -l | grep -E '(/etc/issue|/etc/issue.net|/etc/hosts|/etc/NetworkManager/system-connections)'</pre>
+    <pre>auditctl -l | grep -E '(/etc/issue|/etc/issue.net|/etc/hosts|/etc/NetworkManager/system-connections)'</pre>
     {{% else -%}}
     <pre>auditctl -l | grep -E '(/etc/issue|/etc/issue.net|/etc/hosts|/etc/sysconfig/network)'</pre>
     {{% endif %}}
