@@ -13,15 +13,19 @@
           <criterion test_ref="test_pam_unix_{{{ pam_file }}}_{{{ pam_section }}}" comment="pam_unix is configured in {{{ pam_section }}} section in {{{ pam_file }}}" />
         {{% endfor %}}
       {{% endfor %}}
+      {{% if "ubuntu" in product or "debian" in product %}}
+          <criterion test_ref="test_pam_unix_common-noninteractive_session" comment="pam_unix is configured in session section in common-session-noninteractive" />
+      {{% endif %}}
     </criteria>
   </definition>
 
-  <!-- Check occurrences of pam_unix.so in common-{auth,account,password} file -->
+  <!-- Check occurrences of pam_unix.so in one section of a PAM file -->
   {{% macro test_pam_unix(full_path, pam_file, pam_section) %}}
   <ind:textfilecontent54_test check="all" id="test_pam_unix_{{{ pam_file }}}_{{{ pam_section }}}" version="1"
         check_existence="only_one_exists"
         comment="No more than one pam_unix.so is expected in {{{ pam_section }}} section of {{{ full_path }}}">
     <ind:object object_ref="obj_pam_unix_{{{ pam_file }}}_{{{ pam_section }}}" />
+    <ind:state state_ref="state_pam_unix_enabled_control" />
   </ind:textfilecontent54_test>
   {{% endmacro %}}
 
@@ -29,14 +33,22 @@
   <ind:textfilecontent54_object id="obj_pam_unix_{{{ pam_file }}}_{{{ pam_section }}}" version="1"
         comment="Get the occurrences of pam_unix.so in {{{ pam_section }}} section of {{{ full_path }}}">
     <ind:filepath>{{{ full_path }}}</ind:filepath>
-{{% if "ubuntu" in product or "debian" in product %}}
-    <ind:pattern operation="pattern match">^[\s]*{{{ pam_section }}}[\s]+(required|\[(?=.*?\bsuccess=\d+\b)?(?=.*?\bnew_authtok_reqd=ok\b)?(?=.*?\bdefault=ignore\b)?.*\])[\s]+pam_unix\.so.*$</ind:pattern>
-{{% else %}}
-    <ind:pattern operation="pattern match">^[\s]*{{{ pam_section }}}[\s]+(required|sufficient)[\s]+pam_unix\.so.*$</ind:pattern>
-{{% endif %}}
-    <ind:instance datatype="int" operation="equals">1</ind:instance>
+    {{# Every active line, whatever its control. PAM also accepts a leading "-", any case, a module path and no space after "]" #}}
+    {{# Between fields: blanks, or a "\" that continues the line, after which PAM skips blank and comment lines #}}
+    {{% set gap %}}(?:[ \t]|\\[ \t]*\n(?:[ \t]*(?:#.*)?\n)*){{% endset %}}
+    <ind:pattern operation="pattern match">^[ \t]*-?(?i:{{{ pam_section }}}){{{ gap }}}+(\[[^\]]*\]|\S+(?=[ \t\\])){{{ gap }}}*(?:\S*/)?pam_unix\.so.*$</ind:pattern>
+    <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
   </ind:textfilecontent54_object>
   {{% endmacro %}}
+
+  <ind:textfilecontent54_state id="state_pam_unix_enabled_control" version="1"
+        comment="The control of the pam_unix.so line">
+{{% if "ubuntu" in product or "debian" in product %}}
+    <ind:subexpression operation="pattern match">^(required|\[(?=.*?\bsuccess=\d+\b)?(?=.*?\bnew_authtok_reqd=ok\b)?(?=.*?\bdefault=ignore\b)?.*\])$</ind:subexpression>
+{{% else %}}
+    <ind:subexpression operation="pattern match">^(required|sufficient)$</ind:subexpression>
+{{% endif %}}
+  </ind:textfilecontent54_state>
 
   {{% for pam_file in pam_files %}}
     {{% for pam_section in pam_sections %}}
@@ -49,4 +61,9 @@
       {{{ object_pam_unix(full_path, pam_file, pam_section) }}}
     {{% endfor %}}
   {{% endfor %}}
+  {{% if "ubuntu" in product or "debian" in product %}}
+    {{# pam-auth-update writes the session stack for non-interactive services to its own file #}}
+    {{{ test_pam_unix("/etc/pam.d/common-session-noninteractive", "common-noninteractive", "session") }}}
+    {{{ object_pam_unix("/etc/pam.d/common-session-noninteractive", "common-noninteractive", "session") }}}
+  {{% endif %}}
 </def-group>
