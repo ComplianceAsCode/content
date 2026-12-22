@@ -11,7 +11,6 @@ while IFS=: read -r _ _ uid gid _ home shell; do
        [ "$home" != "/" ] && \
        [ "$shell" != "/sbin/nologin" ] && [ "$shell" != "/usr/sbin/nologin" ] && \
        [ "$shell" != "/bin/false" ] && [ "$shell" != "/usr/bin/false" ]; then
-        # Arguments are properly quoted to prevent command injection
-        chgrp -f -- "$gid" "$home"
+        {{{ file_groupowner_apply_group_to_dir("$home", "$gid") }}}
     fi
 done < <(getent passwd)

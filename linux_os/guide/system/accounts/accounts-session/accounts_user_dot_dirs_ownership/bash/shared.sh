@@ -11,6 +11,6 @@ while IFS=: read -r user _ _ _ _ home shell; do
         nfs|nfs4|cifs|smbfs|smb3|fuse.sshfs|afs|ncpfs|glusterfs|ceph) continue ;;
     esac
     while IFS= read -r -d '' dot_dir; do
-        chown "$user" "$dot_dir"
+        {{{ file_owner_apply_owner_to_dir("$dot_dir", "$user") }}}
     done < <(find "$home" -xdev -mindepth 1 -type d -name '.*' -print0 2>/dev/null)
 done < /etc/passwd

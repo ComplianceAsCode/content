@@ -5,9 +5,9 @@
 # disruption = low
 
 {{% call iterate_over_command_output("dir", "awk -F':' '{ if ($3 >= " ~ uid_min ~ " && $3 != " ~ nobody_uid ~ ") print $6}' /etc/passwd") -%}}
-{{% call iterate_over_find_output("file", '$dir -maxdepth 1 -type f -name ".*"') -%}}
-if [ "$(basename $file)" != ".bash_history" ]; then
-    sed -i 's/^\(\s*umask\s*\)/#\1/g' "$file"
+{{% call iterate_over_find_output("file", '"$dir" -maxdepth 1 -type f -name ".*"') -%}}
+if [[ ${file##*/} != .bash_history ]]; then
+    {{{ file_contents_apply_sed_to_file("$file", 's/^\\(\\s*umask\\s*\\)/#\\1/g') }}}
 fi
 {{%- endcall %}}
 {{%- endcall %}}

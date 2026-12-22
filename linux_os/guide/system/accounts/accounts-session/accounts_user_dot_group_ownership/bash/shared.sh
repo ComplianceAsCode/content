@@ -4,4 +4,8 @@
 # complexity = low
 # disruption = low
 
-awk -F: '{if ($3 >= {{{ uid_min }}} && $3 != {{{ nobody_uid }}}) print $4":"$6}' /etc/passwd | while IFS=: read -r gid home; do find -P "$home" -maxdepth 1 -type f -name "\.[^.]*" -exec chgrp -f --no-dereference -- $gid "{}" \;; done
+while IFS=: read -r gid home; do
+    while IFS= read -r -d '' file; do
+        {{{ file_groupowner_apply_group_to_file("$file", "$gid") }}}
+    done < <(find -P "$home" -maxdepth 1 -type f -name "\.[^.]*" -print0)
+done < <(awk -F: '{if ($3 >= {{{ uid_min }}} && $3 != {{{ nobody_uid }}}) print $4":"$6}' /etc/passwd)

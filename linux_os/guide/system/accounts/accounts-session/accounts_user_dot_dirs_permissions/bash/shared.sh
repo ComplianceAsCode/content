@@ -12,9 +12,9 @@ while IFS=: read -r _ _ _ _ _ home shell; do
     esac
     while IFS= read -r -d '' dot_dir; do
         if [[ ${dot_dir##*/} == .ssh ]]; then
-            chmod go-rwx "$dot_dir"
+            {{{ file_permissions_apply_mode_to_dir("$dot_dir", "go-rwx") }}}
         else
-            chmod g-w,o-rwx "$dot_dir"
+            {{{ file_permissions_apply_mode_to_dir("$dot_dir", "g-w,o-rwx") }}}
         fi
     done < <(find "$home" -xdev -mindepth 1 -type d -name '.*' -print0 2>/dev/null)
 done < /etc/passwd
