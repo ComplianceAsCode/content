@@ -16,11 +16,10 @@ for (( i=0; i<"${#interactive_users[@]}"; i++ )); do
     if ! grep -qP "$USERS_IGNORED_REGEX" <<< "${interactive_users[$i]}" && \
         [ "${interactive_users_shell[$i]}" != "/sbin/nologin" ]; then
 
-        readarray -t init_files < <(find "${interactive_users_home[$i]}" -type f -maxdepth 1 \
-            -exec basename {} \; | grep -P "$var_user_initialization_files_regex")
-        for file in "${init_files[@]}"; do
-            chmod u-s,g-wxs,o= "${interactive_users_home[$i]}/$file"
-        done
+        while IFS= read -r -d '' file; do
+            if grep -qP -- "$var_user_initialization_files_regex" <<< "${file##*/}"; then
+                {{{ file_permissions_apply_mode_to_file("$file", "u-s,g-wxs,o=") }}}
+            fi
+        done < <(find -P "${interactive_users_home[$i]}" -maxdepth 1 -type f -print0)
     fi
 done
-

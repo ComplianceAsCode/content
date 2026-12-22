@@ -1834,16 +1834,23 @@ fi
 
 #}}
 {{%- macro bash_restrict_permissions_home_directories(recursive=false) -%}}
-for home_dir in $(awk -F':' '{ if ($3 >= {{{ uid_min }}} && $3 != {{{ nobody_uid }}} && $6 != "/") print $6 }' /etc/passwd); do
+{{%- set find_recurse_args = "" if recursive else "-maxdepth 0" -%}}
+while IFS= read -r home_dir; do
     # Only update the permissions when necessary. This will avoid changing the inode timestamp when
     # the permission is already defined as expected, therefore not impacting in possible integrity
     # check systems that also check inodes timestamps.
-    {{%- if recursive %}}
-    find "$home_dir" -perm /7027 \! -type l -exec chmod u-s,g-w-s,o=- {} \;
-    {{%- else %}}
-    find "$home_dir" -maxdepth 0 -perm /7027 \! -type l -exec chmod u-s,g-w-s,o=- {} \;
-    {{%- endif %}}
-done
+    while IFS= read -r -d '' home_path_type && \
+        IFS= read -r -d '' home_path; do
+        case "$home_path_type" in
+            f)
+                {{{ file_permissions_apply_mode_to_file("$home_path", "u-s,g-w-s,o=-") }}}
+                ;;
+            d)
+                {{{ file_permissions_apply_mode_to_dir("$home_path", "u-s,g-w-s,o=-") }}}
+                ;;
+        esac
+    done < <(find -P "$home_dir" {{{ find_recurse_args }}} -perm /7027 -printf '%y\0%p\0')
+done < <(awk -F':' '{ if ($3 >= {{{ uid_min }}} && $3 != {{{ nobody_uid }}} && $6 != "/") print $6 }' /etc/passwd)
 {{%- endmacro -%}}
 
 
@@ -3138,3 +3145,344 @@ systemd-tmpfiles --create
 
 find /run/log/journal /var/log/journal -type f -exec chmod u-x,g-wx,o-rwx {} +
 {{%- endmacro %}}
+
+
+{{#
+    Create a private staging directory and expose its path as staging_dir.
+    The parent must already exist and be trusted, including all its ancestors.
+    For hardlink_and_verify, it must be on the same filesystem as the target file.
+
+:param dir_path: Trusted parent directory (may contain shell variables)
+:type dir_path: str
+:param prefix: Temporary directory name prefix, typically the rule ID
+:type prefix: str
+#}}
+{{%- macro create_staging_dir(dir_path, prefix) -%}}
+if ! staging_dir=$(mktemp -d -- "{{{ dir_path }}}/{{{ prefix }}}.XXXXXXXXXX"); then
+    printf '%s\n' 'ERROR: Failed to create staging directory' >&2
+    exit 1
+fi
+{{%- endmacro -%}}
+
+
+{{#
+    Remove the staging directory created by create_staging_dir.
+#}}
+{{%- macro clear_staging_dir() -%}}
+if [[ -n ${staging_dir:-} ]]; then
+    rm -rf -- "$staging_dir"
+    staging_dir=""
+fi
+{{%- endmacro -%}}
+
+
+{{#
+    Walk the target directory from /, rejecting symlinks, newlines, dot
+    components, missing directories, and path mismatches. For files, select the deepest
+    root-owned, non-group/world-writable, writable ancestor on the target file's
+    filesystem as trusted_root. For directories, pin the walked directory inode.
+
+:param path: Absolute target file or directory path (may contain shell variables)
+:type path: str
+:param is_directory: Whether path identifies a directory to pin
+:type is_directory: bool
+#}}
+{{%- macro walk_down_to(path, is_directory) -%}}
+{{% if not is_directory %}}
+trusted_root=""
+{{%- endif %}}
+staging_target_path="{{{ path }}}"
+if [[ -z $staging_target_path || $staging_target_path != /* ]]; then
+    printf '%s\n' \
+        'ERROR: Expected an absolute target path' >&2
+    exit 1
+fi
+{{% if not is_directory %}}
+if [[ $staging_target_path == */ ]]; then
+    printf '%s\n' 'ERROR: Expected a file path without a trailing slash' >&2
+    exit 1
+fi
+{{%- endif %}}
+case "/$staging_target_path/" in
+    */./*|*/../*)
+        printf 'ERROR: Dot component in target path: %s\n' \
+            "$staging_target_path" >&2
+        exit 1
+        ;;
+esac
+
+{{% if is_directory %}}
+walk_target_dir=$staging_target_path
+{{%- else %}}
+walk_target_dir=${staging_target_path%/*}
+[[ -n $walk_target_dir ]] || walk_target_dir=/
+{{%- endif %}}
+if [[ $walk_target_dir == *$'\n'* ]]; then
+    printf '%s\n' 'ERROR: Newline in target directory path' >&2
+    exit 1
+fi
+
+{{% if not is_directory %}}
+if [[ -e $staging_target_path ]]; then
+    staging_target_device=$(stat -c '%d' -- "$staging_target_path")
+else
+    staging_target_device=$(stat -c '%d' -- "$walk_target_dir")
+fi
+{{%- endif %}}
+
+parts=(/)
+IFS='/' read -r -d '' -a path_parts < <(printf '%s\0' "$walk_target_dir")
+for path_part in "${path_parts[@]}"; do
+    [[ -z $path_part ]] && continue
+    parts+=("$path_part")
+done
+cd -P -- / || exit 1
+expected=""
+{{% if not is_directory %}}
+staging_chain_trusted=1
+{{%- endif %}}
+
+for part in "${parts[@]}"; do
+    if [[ $part != / ]]; then
+        expected+="/$part"
+        CDPATH='' cd -P -- "$part" || exit 1
+        # Preserve trailing newlines in pwd's output with a non-newline sentinel.
+        if [[ $(pwd -P && printf '/') != "$expected"$'\n/' ]]; then
+            printf 'ERROR: Symlink or path mismatch detected at %s\n' \
+                "$expected" >&2
+            exit 1
+        fi
+    fi
+
+{{% if not is_directory %}}
+    if [[ $staging_chain_trusted -eq 1 ]]; then
+        if ! staging_candidate_info=$(stat -c '%u %a %d' -- .); then
+            staging_chain_trusted=0
+        else
+            read -r staging_uid staging_mode staging_device \
+                <<< "$staging_candidate_info"
+            if [[ $staging_uid != 0 || ! $staging_mode =~ ^[0-7]+$ ]]; then
+                staging_chain_trusted=0
+            else
+                staging_mode_value=$((8#$staging_mode))
+                if [[ $((staging_mode_value & 0022)) -ne 0 ]]; then
+                    staging_chain_trusted=0
+                elif [[ -w . &&
+                    $staging_device == "$staging_target_device" ]]; then
+                    trusted_root=${expected:-/}
+                fi
+            fi
+        fi
+    fi
+{{%- endif %}}
+done
+
+{{% if is_directory %}}
+exec {pinned_dir_fd}< .
+{{%- else %}}
+if [[ -z ${trusted_root:-} ]]; then
+    printf 'ERROR: No trusted staging parent found for %s\n' \
+        "$staging_target_path" >&2
+    exit 1
+fi
+{{%- endif %}}
+{{%- endmacro -%}}
+
+
+{{#
+    Hard-link a basename from the current (pinned) directory into a trusted,
+    private directory, exposing the new path as PINNED_FILE. Verify the pinned
+    entry, not the original path, rejecting symlinks and non-regular files.
+
+:param filename: Single filename, without directory components (may contain shell variables)
+:type filename: str
+:param safe_directory: Trusted private directory (may contain shell variables)
+:type safe_directory: str
+#}}
+{{%- macro hardlink_and_verify(filename, safe_directory) -%}}
+case "{{{ filename }}}" in
+    ""|.|..|*/*)
+        printf '%s\n' 'ERROR: Target name must be a single filename' >&2
+        exit 1
+        ;;
+esac
+pinned_file="{{{ safe_directory }}}/{{{ filename }}}"
+if ! ln -P -T -- "./${pinned_file##*/}" "$pinned_file"; then
+    printf 'ERROR: Failed to pin target file %s\n' "${pinned_file##*/}" >&2
+    exit 1
+fi
+if [[ -L $pinned_file || ! -f $pinned_file ]]; then
+    printf '%s\n' 'ERROR: Target is a symlink or not a regular file' >&2
+    exit 1
+fi
+{{%- endmacro -%}}
+
+
+{{#
+    Prepare a regular file for an operation, exposing its staged path as
+    pinned_file. Walk the parent directory, create private staging, install
+    EXIT cleanup, and verify the hard link. Invoke this macro inside a
+    caller-owned subshell: it changes directory and installs an EXIT trap,
+    and the caller must perform the operation before that subshell exits.
+
+:param filepath: Absolute target file path (may contain shell variables)
+:type filepath: str
+:param staging_prefix: Prefix for the private staging directory name
+:type staging_prefix: str
+#}}
+{{%- macro pin_file(filepath, staging_prefix) -%}}
+target_path="{{{ filepath }}}"
+target_name=${target_path##*/}
+staging_dir=""
+{{{ walk_down_to("$target_path", false) }}}
+{{{ create_staging_dir("$trusted_root", staging_prefix) }}}
+trap '
+    {{{ clear_staging_dir() }}}
+' EXIT
+{{{ hardlink_and_verify("$target_name", "$staging_dir") }}}
+{{%- endmacro -%}}
+
+
+{{#
+    Apply a file mode through a private staging directory. Resolve and pin the
+    target's parent directory, hard-link and verify the target file, apply the
+    mode to the pinned file, then remove the staging directory on exit.
+
+:param filepath: Target file path (may contain shell variables)
+:type filepath: str
+:param filemode: Mode to apply to the target file
+:type filemode: str
+#}}
+{{%- macro file_permissions_apply_mode_to_file(filepath, filemode) -%}}
+(
+    {{{ pin_file(filepath, "file_permissions") }}}
+    chmod "{{{ filemode }}}" "$pinned_file"
+)
+{{%- endmacro -%}}
+
+
+{{#
+    Apply a file mode to a pinned directory descriptor, avoiding a second
+    lookup of the directory pathname after walk_down_to has validated it.
+
+:param filepath: Target directory path (may contain shell variables)
+:type filepath: str
+:param filemode: Mode to apply to the target directory
+:type filemode: str
+#}}
+{{%- macro file_permissions_apply_mode_to_dir(filepath, filemode) -%}}
+(
+    target_path="{{{ filepath }}}"
+    {{{ walk_down_to("$target_path", true) }}}
+    chmod "{{{ filemode }}}" "/proc/$BASHPID/fd/$pinned_dir_fd"
+)
+{{%- endmacro -%}}
+
+
+{{#
+    Apply an owner through a private staging directory. Resolve and pin the
+    target's parent directory, hard-link and verify the target file, change the
+    owner of the pinned file, then remove the staging directory on exit. The caller
+    must resolve any list of permitted owners to a single owner first.
+
+:param filepath: Absolute target file path (may contain shell variables)
+:type filepath: str
+:param owner: Resolved owner name or numeric UID (may contain shell variables)
+:type owner: str
+#}}
+{{%- macro file_owner_apply_owner_to_file(filepath, owner) -%}}
+(
+    {{{ pin_file(filepath, "file_owner") }}}
+    chown --no-dereference -- "{{{ owner }}}" "$pinned_file"
+)
+{{%- endmacro -%}}
+
+
+{{#
+    Apply an owner to a pinned directory descriptor, avoiding a second lookup
+    of the directory pathname after walk_down_to has validated it. Dereference
+    the trusted proc descriptor link to change the directory inode itself.
+    Close the pinned descriptor on exit.
+    The caller must resolve any list of permitted owners to a single owner first.
+
+:param filepath: Absolute target directory path (may contain shell variables)
+:type filepath: str
+:param owner: Resolved owner name or numeric UID (may contain shell variables)
+:type owner: str
+#}}
+{{%- macro file_owner_apply_owner_to_dir(filepath, owner) -%}}
+(
+    target_path="{{{ filepath }}}"
+    {{{ walk_down_to("$target_path", true) }}}
+    chown --dereference -- "{{{ owner }}}" "/proc/$BASHPID/fd/$pinned_dir_fd"
+)
+{{%- endmacro -%}}
+
+
+{{#
+    Apply a group through a private staging directory. Resolve and pin the
+    target's parent directory, hard-link and verify the target file, change the
+    group of the pinned file, then remove the staging directory on exit. The caller
+    must resolve any list of permitted groups to a single group first.
+
+:param filepath: Absolute target file path (may contain shell variables)
+:type filepath: str
+:param group: Resolved group name or numeric GID (may contain shell variables)
+:type group: str
+#}}
+{{%- macro file_groupowner_apply_group_to_file(filepath, group) -%}}
+(
+    {{{ pin_file(filepath, "file_groupowner") }}}
+    chgrp --no-dereference -- "{{{ group }}}" "$pinned_file"
+)
+{{%- endmacro -%}}
+
+
+{{#
+    Apply a group to a pinned directory descriptor, avoiding a second lookup
+    of the directory pathname after walk_down_to has validated it. Dereference
+    the trusted proc descriptor link to change the directory inode itself.
+    The subshell closes the pinned descriptor on exit.
+    The caller must resolve any list of permitted groups to a single group first.
+
+:param filepath: Absolute target directory path (may contain shell variables)
+:type filepath: str
+:param group: Resolved group name or numeric GID (may contain shell variables)
+:type group: str
+#}}
+{{%- macro file_groupowner_apply_group_to_dir(filepath, group) -%}}
+(
+    target_path="{{{ filepath }}}"
+    {{{ walk_down_to("$target_path", true) }}}
+    chgrp --dereference -- "{{{ group }}}" "/proc/$BASHPID/fd/$pinned_dir_fd"
+)
+{{%- endmacro -%}}
+
+
+{{#
+    Apply a trusted, literal sed expression to a pinned regular file without
+    replacing its inode. Transform into a separate file in private staging,
+    and write back only after sed succeeds. The pin_file EXIT trap cleans up
+    staging. Write-back is not atomic and offers no rollback or protection
+    against concurrent writes. Changes affect every hard link to the inode.
+
+:param filepath: Absolute target file path (may contain shell variables)
+:type filepath: str
+:param sed_expression: Literal sed expression; shell variables are not expanded
+:type sed_expression: str
+#}}
+{{%- macro file_contents_apply_sed_to_file(filepath, sed_expression) -%}}
+(
+    {{{ pin_file(filepath, "file_contents") }}}
+    if ! staged_output=$(mktemp -- "$staging_dir/sed-output.XXXXXXXXXX"); then
+        printf '%s\n' 'ERROR: Failed to create staged output file' >&2
+        exit 1
+    fi
+
+    if ! sed -e {{{ sed_expression | quote }}} -- "$pinned_file" > "$staged_output"; then
+        printf '%s\n' 'ERROR: Failed to transform pinned file; contents were not written back' >&2
+        exit 1
+    fi
+    cat < "$staged_output" > "$pinned_file"
+)
+{{%- endmacro -%}}

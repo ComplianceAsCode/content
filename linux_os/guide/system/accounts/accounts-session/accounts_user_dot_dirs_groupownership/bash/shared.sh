@@ -11,6 +11,6 @@ while IFS=: read -r _ _ _ gid _ home shell; do
         nfs|nfs4|cifs|smbfs|smb3|fuse.sshfs|afs|ncpfs|glusterfs|ceph) continue ;;
     esac
     while IFS= read -r -d '' dot_dir; do
-        chgrp "$gid" "$dot_dir"
+        {{{ file_groupowner_apply_group_to_dir("$dot_dir", "$gid") }}}
     done < <(find "$home" -xdev -mindepth 1 -type d -name '.*' -print0 2>/dev/null)
 done < /etc/passwd

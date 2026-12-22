@@ -15,6 +15,7 @@ for (( i=0; i<"${#interactive_users[@]}"; i++ )); do
         [ "${interactive_users_shell[$i]}" != "/sbin/nologin" ] && \
         [ ! -L "${interactive_users_home[$i]}/.bash_history" ]; then
 
-        chmod u-sx,go= "${interactive_users_home[$i]}/.bash_history"
+        {{{ file_permissions_apply_mode_to_file(
+            "${interactive_users_home[$i]}/.bash_history", "u-sx,go=") }}}
     fi
 done
