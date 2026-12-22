@@ -31,10 +31,10 @@
         <ind:filepath operation="pattern match">^/etc/rsyslog\.(conf|d/.+\.conf)$</ind:filepath>
 {{%- if 'ubuntu' in product %}}
         <!-- CIS Ubuntu 26.04 6.1.2.9 fails a system that forwards nothing, so Ubuntu has no
-             "no omfwd" branch. A selector such as *.* may come before action, and spaces or a
-             line break before type, as the fixes allow. The lookahead skips an action inside a
-             /* */ comment, which a */ follows before any /*. -->
-        <ind:pattern operation="pattern match">^[^#\n]*?\baction\s*\(\s*(?i)type(?-i)\s*=\s*"omfwd"(?![^*/]*(?:(?:\*(?!/)|/(?!\*))[^*/]*)*\*/)(.+?)\)</ind:pattern>
+             "no omfwd" branch. An action with type="omfwd" among its parameters, read as rsyslog
+             reads it: strings and # and /* */ comments are skipped as a whole. The subexpression is
+             the parameter list. -->
+        <ind:pattern operation="pattern match">{{{ rsyslog_action_start() }}}(?={{{ rsyslog_action_param("type", "omfwd") }}})({{{ rsyslog_action_token() }}}*)\)</ind:pattern>
 {{%- else %}}
         <ind:pattern operation="pattern match">^\s*action\((?i)type(?-i)="omfwd"(.+?)\)</ind:pattern>
 {{%- endif %}}
@@ -43,6 +43,11 @@
 
     <ind:textfilecontent54_state id="state_{{{ rule_id }}}_streamdriver"
         comment="StreamDriver must be gtls or ossl" version="1">
+{{%- if 'ubuntu' in product %}}
+        <!-- A StreamDriver inside a comment doesn't count -->
+        <ind:subexpression datatype="string" operation="pattern match">^{{{ rsyslog_action_param("streamdriver", "(?:gtls|ossl)") }}}</ind:subexpression>
+{{%- else %}}
         <ind:subexpression datatype="string" operation="pattern match">[\S\s]*\s(?i)streamdriver(?-i)\s*=\s*"(gtls|ossl)"</ind:subexpression>
+{{%- endif %}}
     </ind:textfilecontent54_state>
 </def-group>

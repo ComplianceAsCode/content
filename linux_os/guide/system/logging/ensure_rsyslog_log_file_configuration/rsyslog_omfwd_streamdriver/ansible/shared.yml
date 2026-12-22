@@ -4,13 +4,15 @@
 # complexity = low
 # disruption = low
 {{%- if 'ubuntu' in product %}}
-{{#- An omfwd action on a line that isn't a comment, after an optional selector such as *.*.
-     Only a missing or invalid driver becomes gtls: the check also accepts a lowercase ossl. #}}
-{{%- set omfwd_regex = '(?m)^[^#\\n]*\\baction\\s*\\(\\s*(?i:type)\\s*=\\s*"omfwd"' %}}
-{{%- set wrong_driver_regexp = '(?i)(^[^#\\n]*\\baction\\s*\\(\\s*type\\s*=\\s*"omfwd"[^)]*\\bstreamdriver\\s*=\\s*")(?!(?-i:gtls|ossl)")[^"]*"' %}}
+{{#- omfwd actions read as rsyslog reads them (see rsyslog_action_start). Only a StreamDriver outside
+     strings and comments counts, as in the check: an invalid one becomes gtls, the check also
+     accepts a lowercase ossl, and an action without one gets StreamDriver="gtls" after "(". #}}
+{{%- set omfwd_action = rsyslog_action_start() + '(?=' + rsyslog_action_param("type", "omfwd") + ')' %}}
+{{%- set omfwd_regex = '(?m)' + omfwd_action %}}
+{{%- set wrong_driver_regexp = '(' + omfwd_action + '(?:' + rsyslog_action_token() + '*?(?:\\s|/\\*[\\s\\S]*?\\*/))?(?i:streamdriver)\\s*=\\s*")(?!(?:gtls|ossl)")(?:[^"\\\\]|\\\\.)*"' %}}
 {{%- set wrong_driver_replace = '\\1gtls"' %}}
-{{%- set missing_driver_regexp = '(?i)(^[^#\\n]*\\baction\\s*\\(\\s*type\\s*=\\s*"omfwd")((?:(?!\\bstreamdriver\\s*=)[^)])*\\))' %}}
-{{%- set missing_driver_replace = '\\1 StreamDriver="gtls"\\2' %}}
+{{%- set missing_driver_regexp = '(' + rsyslog_action_start() + ')(?=' + rsyslog_action_param("type", "omfwd") + ')(?!(?:' + rsyslog_action_token() + '*?(?:\\s|/\\*[\\s\\S]*?\\*/))?(?i:streamdriver)\\s*=)' %}}
+{{%- set missing_driver_replace = '\\1StreamDriver="gtls" ' %}}
 {{%- else %}}
 {{%- set omfwd_regex = '^\\s*action\\s*\\(\\s*type\\s*=\\s*"omfwd".*' %}}
 {{%- set wrong_driver_regexp = '(?i)^(\\s*action\\s*\\(\\s*type\\s*=\\s*"omfwd"[\\s\\S]*)(streamdriver\\s*=\\s*"\\S*")([\\s\\S]*\\))$' %}}

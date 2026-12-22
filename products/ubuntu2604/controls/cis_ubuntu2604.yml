@@ -2314,6 +2314,40 @@ controls:
           - l1_server
           - l1_workstation
       status: manual
+    - id: 6.1.2.8
+      title: Ensure rsyslog-gnutls is installed (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - package_rsyslog-gnutls_installed
+      status: automated
+    - id: 6.1.2.9
+      title: Ensure rsyslog forwarding uses gtls (Automated)
+      levels:
+          - l2_server
+          - l2_workstation
+      rules:
+          - rsyslog_omfwd_streamdriver
+          - rsyslog_omfwd_tls
+      status: automated
+      notes: |-
+          rsyslog_omfwd_streamdriver requires every omfwd action to set
+          StreamDriver to gtls or ossl, which the benchmark's description also
+          accepts. rsyslog_omfwd_tls requires protocol="tcp" and
+          StreamDriverMode="1", without which rsyslog sends plain text even
+          with gtls. The benchmark's audit only looks for gtls on any
+          uncommented line, so both rules are stricter. rsyslog_omfwd_tls has
+          no remediation on Ubuntu, since setting the mode stops forwarding to
+          a log server that doesn't accept TLS.
+    - id: 6.1.2.10
+      title: Ensure rsyslog CA certificates are configured (Manual)
+      levels:
+          - l2_server
+          - l2_workstation
+      related_rules:
+          - rsyslog_remote_tls_cacert
+      status: manual
     - id: 6.1.3.1
       title: Ensure access to all logfiles has been configured (Automated)
       levels:

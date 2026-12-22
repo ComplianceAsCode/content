@@ -4,12 +4,17 @@
         <criteria operator="OR">
             <criterion comment="No omfwd action blocks are configured"
                         test_ref="test_{{{ rule_id }}}_no_omfwd" />
+{{%- if 'ubuntu' in product %}}
+            <criterion comment="All omfwd action blocks use TCP and set StreamDriverMode to 1"
+                        test_ref="test_{{{ rule_id }}}_tls" />
+{{%- else %}}
             <criteria operator="AND">
                 <criterion comment="All omfwd action blocks have TLS enabled"
                             test_ref="test_{{{ rule_id }}}_tls" />
                 <criterion comment="Check for conflicting TLS-disabled directives in omfwd action blocks"
                             test_ref="test_{{{ rule_id }}}_tls_disabled" negate="true" />
             </criteria>
+{{%- endif %}}
         </criteria>
     </definition>
 
@@ -29,9 +34,27 @@
     <ind:textfilecontent54_object id="obj_{{{ rule_id }}}_omfwd" version="1">
         <ind:behaviors singleline="true" />
         <ind:filepath operation="pattern match">^/etc/rsyslog\.(conf|d/.+\.conf)$</ind:filepath>
+{{%- if 'ubuntu' in product %}}
+        <!-- An action with type="omfwd" among its parameters, read as rsyslog reads it: strings and
+             # and /* */ comments are skipped as a whole. The subexpression is the parameter list. -->
+        <ind:pattern operation="pattern match">{{{ rsyslog_action_start() }}}(?={{{ rsyslog_action_param("type", "omfwd") }}})({{{ rsyslog_action_token() }}}*)\)</ind:pattern>
+{{%- else %}}
         <ind:pattern operation="pattern match">^\s*action\((?i)type(?-i)="omfwd"(.+?)\)</ind:pattern>
+{{%- endif %}}
         <ind:instance datatype="int" operation="greater than or equal">1</ind:instance>
     </ind:textfilecontent54_object>
+
+{{%- if 'ubuntu' in product %}}
+
+    <!-- rsyslog on Ubuntu sends plain text with the default mode, 0, and over UDP, the default
+         protocol, even with a TLS stream driver. It doesn't know a tls parameter, the
+         StreamDriver.Mode alias, or a legacy $ActionSendStreamDriverMode for these actions, and it
+         ignores a setting inside a comment. -->
+    <ind:textfilecontent54_state id="state_{{{ rule_id }}}_tls"
+        comment="TLS must be enabled via protocol=tcp and StreamDriverMode=1" version="1">
+        <ind:subexpression datatype="string" operation="pattern match">^(?={{{ rsyslog_action_param("streamdrivermode", "1") }}})(?={{{ rsyslog_action_param("protocol", "tcp") }}})</ind:subexpression>
+    </ind:textfilecontent54_state>
+{{%- else %}}
 
     <ind:textfilecontent54_state id="state_{{{ rule_id }}}_tls"
         comment="TLS must be enabled via tls=on or StreamDriverMode=1" version="1">
@@ -49,5 +72,6 @@
         comment="TLS must be disabled via tls=off or StreamDriverMode=0" version="1">
         <ind:subexpression datatype="string" operation="pattern match">[\S\s]*\s(?:(?i)tls(?-i)\s*=\s*"off"|(?i)streamdrivermode(?-i)\s*=\s*"0")</ind:subexpression>
     </ind:textfilecontent54_state>
+{{%- endif %}}
 
 </def-group>
