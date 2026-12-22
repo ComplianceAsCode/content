@@ -15,4 +15,6 @@ done
 {{% endif %}}
 LOGIND_CONF_FILE="/etc/systemd/logind.conf"
 # clean up
-sed -i '/^.*StopIdleSessionSec.*$/d' "$LOGIND_CONF_FILE"
+if [[ -f "$LOGIND_CONF_FILE" ]]; then
+    sed -i '/^.*StopIdleSessionSec.*$/d' "$LOGIND_CONF_FILE"
+fi
