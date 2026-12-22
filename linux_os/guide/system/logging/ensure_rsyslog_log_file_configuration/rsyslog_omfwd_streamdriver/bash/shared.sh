@@ -102,7 +102,7 @@ for file in /etc/rsyslog.conf /etc/rsyslog.d/*.conf; do
     }' "$target" > "$tmp" && { [ -s "$tmp" ] || [ ! -s "$target" ]; }; then
         if cmp -s "$tmp" "$target"; then
             rm -f "$tmp"
-        elif ! { chown --reference="$target" "$tmp" && chmod --reference="$target" "$tmp" && mv -f "$tmp" "$target"; }; then
+        elif ! { cp --attributes-only --preserve=mode,ownership,xattr -- "$target" "$tmp" && mv -f "$tmp" "$target"; }; then
             echo "Can't replace $target, so it's unchanged" >&2
             rm -f "$tmp"
             omfwd_streamdriver_failed=1
