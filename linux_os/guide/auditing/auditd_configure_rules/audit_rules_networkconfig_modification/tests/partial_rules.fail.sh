@@ -1,6 +1,9 @@
 #!/bin/bash
 # packages = audit
 
+rm -f /etc/audit/rules.d/*
+> /etc/audit/audit.rules
+true
 
 echo "-a always,exit -F arch=b32 -S sethostname,setdomainname -F key=audit_rules_networkconfig_modification" >> /etc/audit/rules.d/some.rules
 echo "-a always,exit -F arch=b64 -S sethostname,setdomainname -F key=audit_rules_networkconfig_modification" >> /etc/audit/rules.d/some.rules
@@ -10,6 +13,8 @@ echo "-w /etc/hosts -p wa -k audit_rules_networkconfig_modification" >> /etc/aud
 {{% if 'ubuntu' in product -%}}
 echo "-w /etc/networks -p wa -k audit_rules_networkconfig_modification" >> /etc/audit/audit.rules
 echo "-w /etc/network/ -p wa -k audit_rules_networkconfig_modification" >> /etc/audit/audit.rules
+{{% elif product in ['opensuse16', 'sle16', 'slmicro6'] %}}
+echo "-w /etc/NetworkManager/system-connections -p wa -k audit_rules_networkconfig_modification" >> /etc/audit/audit.rules
 {{% else -%}}
 echo "-w /etc/sysconfig/network -p wa -k audit_rules_networkconfig_modification" >> /etc/audit/audit.rules
 {{% endif %}}

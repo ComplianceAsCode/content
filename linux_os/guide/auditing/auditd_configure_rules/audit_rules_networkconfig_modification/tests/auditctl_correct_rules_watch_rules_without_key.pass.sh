@@ -17,6 +17,8 @@ echo "-w /etc/hosts -p wa" >> /etc/audit/audit.rules
 {{% if 'ubuntu' in product -%}}
 echo "-w /etc/networks -p wa" >> /etc/audit/audit.rules
 echo "-w /etc/network/ -p wa" >> /etc/audit/audit.rules
+{{% elif product in ['opensuse16', 'sle16', 'slmicro6'] %}}
+echo "-w /etc/NetworkManager/system-connections -p wa" >> /etc/audit/audit.rules
 {{% else -%}}
 echo "-w /etc/sysconfig/network -p wa" >> /etc/audit/audit.rules
 {{% endif %}}
