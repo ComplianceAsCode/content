@@ -31,7 +31,7 @@
 - name: "{{{ rule_title }}} - Comment Out Conflicting APT Drop-in Directives"
   ansible.builtin.replace:
     path: "{{ item.0.path }}"
-    regexp: '(?m)^((?:[^/#\n]|/(?![/*])|/\*[^*]*(?:\*(?!/)[^*]*)*\*/)*?(?:(?<=^)|(?<=[ \t;])|(?<=\*/)))((?i:{{ item.1 }})(?:=|[ \t]+)(?:[^;/*#\n]|/(?![/*])|\*(?!/))*;?)(?!(?s:(?:(?!/\*).)*?\*/))'
+    regexp: '(?m)^((?:[^"/#\n]|"(?:\\.|[^"\\\n])*"|/(?![/*])|/\*[^*]*(?:\*(?!/)[^*]*)*\*/)*?(?:(?<=^)|(?<=[ \t;])|(?<=\*/)))((?i:{{ item.1 }})(?:=|[ \t]+)(?:[^";/*#\n]|"(?:\\.|[^"\\\n])*"|/(?![/*])|\*(?!/))*;?)(?!(?s:(?:(?!/\*).)*?\*/))'
     replace: '\1/* \2 */'
   loop: "{{ apt_conf_d_files.files | product(apt_cleanup_directives) | list }}"
   loop_control:
@@ -54,7 +54,7 @@
 - name: "{{{ rule_title }}} - Comment Out Conflicting Directives in 50unattended-upgrades"
   ansible.builtin.replace:
     path: /etc/apt/apt.conf.d/50unattended-upgrades
-    regexp: '(?m)^((?:[^/#\n]|/(?![/*])|/\*[^*]*(?:\*(?!/)[^*]*)*\*/)*?(?:(?<=^)|(?<=[ \t;])|(?<=\*/)))(?!(?i:{{ item }})(?:=|[ \t]+)"(?:yes|true|1)";)((?i:{{ item }})(?:=|[ \t]+)(?:[^;/*#\n]|/(?![/*])|\*(?!/))*;?)(?!(?s:(?:(?!/\*).)*?\*/))'
+    regexp: '(?m)^((?:[^"/#\n]|"(?:\\.|[^"\\\n])*"|/(?![/*])|/\*[^*]*(?:\*(?!/)[^*]*)*\*/)*?(?:(?<=^)|(?<=[ \t;])|(?<=\*/)))(?!(?i:{{ item }})(?:=|[ \t]+)"(?:yes|true|1)";)((?i:{{ item }})(?:=|[ \t]+)(?:[^";/*#\n]|"(?:\\.|[^"\\\n])*"|/(?![/*])|\*(?!/))*;?)(?!(?s:(?:(?!/\*).)*?\*/))'
     replace: '\1/* \2 */'
   loop: "{{ apt_cleanup_directives }}"
   when:
