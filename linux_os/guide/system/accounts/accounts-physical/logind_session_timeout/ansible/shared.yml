@@ -12,7 +12,7 @@
     regexp: '^\s*StopIdleSessionSec\s*='
     state: absent
 
-{{% if product in ["ol9", "ol10", "rhel9", "rhel10", "sle15", "sle16"] %}}
+{{% if product in ["ol9", "ol10", "rhel9", "rhel10", "sle15", "sle16", "slmicro6"] %}}
 
 - name: Remove StopIdleSessionSec from drop-in files
   ansible.builtin.lineinfile:
