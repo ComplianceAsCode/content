@@ -13,10 +13,13 @@
           <criterion test_ref="test_pam_unix_{{{ pam_file }}}_{{{ pam_section }}}" comment="pam_unix is configured in {{{ pam_section }}} section in {{{ pam_file }}}" />
         {{% endfor %}}
       {{% endfor %}}
+      {{% if "ubuntu" in product or "debian" in product %}}
+          <criterion test_ref="test_pam_unix_common-noninteractive_session" comment="pam_unix is configured in session section in common-session-noninteractive" />
+      {{% endif %}}
     </criteria>
   </definition>
 
-  <!-- Check occurrences of pam_unix.so in common-{auth,account,password} file -->
+  <!-- Check occurrences of pam_unix.so in one section of a PAM file -->
   {{% macro test_pam_unix(full_path, pam_file, pam_section) %}}
   <ind:textfilecontent54_test check="all" id="test_pam_unix_{{{ pam_file }}}_{{{ pam_section }}}" version="1"
         check_existence="only_one_exists"
@@ -49,4 +52,9 @@
       {{{ object_pam_unix(full_path, pam_file, pam_section) }}}
     {{% endfor %}}
   {{% endfor %}}
+  {{% if "ubuntu" in product or "debian" in product %}}
+    {{# pam-auth-update writes the session stack for non-interactive services to its own file #}}
+    {{{ test_pam_unix("/etc/pam.d/common-session-noninteractive", "common-noninteractive", "session") }}}
+    {{{ object_pam_unix("/etc/pam.d/common-session-noninteractive", "common-noninteractive", "session") }}}
+  {{% endif %}}
 </def-group>
