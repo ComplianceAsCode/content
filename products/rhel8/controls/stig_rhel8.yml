@@ -340,7 +340,7 @@ controls:
 
     - id: RHEL-08-010275
       levels:
-          - medium
+          - high
       title: RHEL 8 must implement DOD-approved encryption in the bind package.
       rules:
           - configure_bind_crypto_policy
@@ -348,7 +348,7 @@ controls:
 
     - id: RHEL-08-010280
       levels:
-          - medium
+          - high
       title: RHEL 8 IP tunnels must use FIPS 140-3-approved cryptographic algorithms.
       rules:
           - configure_libreswan_crypto_policy
@@ -364,7 +364,7 @@ controls:
 
     - id: RHEL-08-010290
       levels:
-          - medium
+          - high
       title: The RHEL 8 SSH server must be configured to use only Message Authentication Codes (MACs)
           employing FIPS 140-3 validated cryptographic hash algorithms.
       rules:
@@ -374,7 +374,7 @@ controls:
 
     - id: RHEL-08-010291
       levels:
-          - medium
+          - high
       title: The RHEL 8 operating system must implement DOD-approved encryption to protect the confidentiality
           of SSH server connections.
       rules:
@@ -2173,7 +2173,7 @@ controls:
 
     - id: RHEL-08-040010
       levels:
-          - high
+          - medium
       title: RHEL 8 must not install packages from the Extra Packages for Enterprise Linux (EPEL) repository.
       rules:
           - ensure_epel_repos_disabled
@@ -3217,7 +3217,7 @@ controls:
 
     - id: RHEL-08-010296
       levels:
-          - medium
+          - high
       title: The RHEL 8 SSH client must be configured to use only DOD-approved Message Authentication Codes (MACs) employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH client connections.
       rules:
           - configure_crypto_policy
@@ -3226,7 +3226,7 @@ controls:
 
     - id: RHEL-08-010297
       levels:
-          - medium
+          - high
       title: The RHEL 8 SSH client must be configured to use only DOD-approved encryption ciphers employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH client connections.
       rules:
           - configure_crypto_policy
