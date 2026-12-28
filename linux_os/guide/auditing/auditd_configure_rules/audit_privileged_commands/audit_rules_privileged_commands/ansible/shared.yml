@@ -43,11 +43,11 @@
   ansible.builtin.set_fact:
     audit_arch: "b64"
   when:
-  - ansible_architecture == "aarch64" or
-    ansible_architecture == "ppc64" or
-    ansible_architecture == "ppc64le" or
-    ansible_architecture == "s390x" or
-    ansible_architecture == "x86_64"
+    - ansible_architecture == "aarch64" or
+      ansible_architecture == "ppc64" or
+      ansible_architecture == "ppc64le" or
+      ansible_architecture == "s390x" or
+      ansible_architecture == "x86_64"
 {{% endif %}}
 
 - name: {{{ rule_title }}} - Privileged Commands are Present in the System
