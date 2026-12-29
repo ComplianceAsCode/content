@@ -4,14 +4,24 @@
 # complexity = low
 # disruption = low
 
+# The generic key/value template can leave a later, spaced AuditBackend
+# directive in effect. It also cannot activate a change in a running daemon.
+# USBGuard requires a restart, so preserve stopped and masked services and
+# restore the original configuration if activation fails.
 - name: "{{{ rule_title }}} - Inspect the daemon configuration"
   ansible.builtin.stat:
     path: /etc/usbguard/usbguard-daemon.conf
     follow: true
   register: usbguard_auditbackend_stat
 
-# The package owns the complete daemon configuration. Do not manufacture a
-# partial file when the package or its configuration has been removed.
+# A single setting cannot replace the package's complete daemon configuration.
+- name: "{{{ rule_title }}} - Report a missing USBGuard daemon configuration"
+  ansible.builtin.fail:
+    msg: >-
+      /etc/usbguard/usbguard-daemon.conf is missing. Restore the complete
+      configuration from the USBGuard package or a trusted backup, then rerun this rule.
+  when: not usbguard_auditbackend_stat.stat.exists
+
 - name: "{{{ rule_title }}} - Configure an existing daemon configuration"
   when: usbguard_auditbackend_stat.stat.exists
   vars:
