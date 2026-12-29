@@ -61,7 +61,7 @@
       value: >-
           {{ (sssd_certificate_options.split(',') | map('trim')
           | reject('equalto', '') | reject('equalto', 'no_ocsp')
-          | reject('equalto', 'no_verification') | reject('match', '^ocsp_dgst=') | list
+          | reject('equalto', 'no_verification') | reject('match', '^ocsp_dgst[ \t]*=') | list
           + ['ocsp_dgst=' ~ var_sssd_certificate_verification_digest_function]) | join(', ') }}
       state: present
       mode: '0600'
