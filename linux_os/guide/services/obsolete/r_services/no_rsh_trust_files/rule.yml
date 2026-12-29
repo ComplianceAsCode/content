@@ -37,7 +37,7 @@ references:
     nist: CM-7(a),CM-7(b),CM-6(a)
     nist-csf: PR.AC-3,PR.IP-1,PR.PT-3,PR.PT-4
 
-{{% if product not in ["ubuntu2404", "ubuntu2604"] %}}
+{{% if product not in ["ubuntu2404", "ubuntu2604", "debian13"] %}}
 platform: package[rsh-server]
 {{% endif %}}
 
