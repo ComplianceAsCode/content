@@ -26,6 +26,14 @@
     contains: '^[\s]*Defaults\s.*\btimestamp_timeout[\s]*=.*'
   register: sudoers_d_defaults_timestamp_timeout
 
+- name: "{{{ rule_title }}} - Remove 'timestamp_timeout' from Defaults lists in /etc/sudoers.d/* files"
+  ansible.builtin.replace:
+    path: "{{ item.path }}"
+    regexp: '^(?=[ \t]*Defaults[ \t]+[^,= \t\n"\\#]+(?:[ \t]*=[ \t]*[^, \t\n"\\#]+)?(?:[ \t]*,[ \t]*[^,= \t\n"\\#]+(?:[ \t]*=[ \t]*[^, \t\n"\\#]+)?)*[ \t]*$)(?![^\n]*timestamp_timeout[^\n]*timestamp_timeout)([ \t]*Defaults[ \t]+(?:[^\n]*?(?=[ \t]*,[ \t]*timestamp_timeout))?)(?:[ \t]*,[ \t]*timestamp_timeout[ \t]*=[ \t]*[^, \t\n]+(?=[ \t,]|$)|timestamp_timeout[ \t]*=[ \t]*[^, \t\n]+[ \t]*,[ \t]*)'
+    replace: '\1'
+    validate: /usr/sbin/visudo -cf %s
+  with_items: "{{ sudoers_d_defaults_timestamp_timeout.files }}"
+
 - name: "{{{ rule_title }}} - Remove 'Defaults timestamp_timeout' from /etc/sudoers.d/* files"
   ansible.builtin.lineinfile:
     path: "{{ item.path }}"

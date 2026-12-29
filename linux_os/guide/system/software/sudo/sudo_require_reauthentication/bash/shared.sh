@@ -13,7 +13,14 @@
 {{% endif %}}
 
 if grep -Px '^[\s]*Defaults.*timestamp_timeout[\s]*=.*' /etc/sudoers.d/*; then
-    find /etc/sudoers.d/ -type f -exec sed -Ei "/^[[:blank:]]*Defaults.*timestamp_timeout[[:blank:]]*=.*/d" {} \;
+    # On a well-formed Defaults list without quotes, backslashes or comments that names
+    # timestamp_timeout once, remove only that item; delete any other line that sets it.
+    find /etc/sudoers.d/ -type f -exec sed -Ei \
+        -e '/^[[:blank:]]*Defaults[[:blank:]]+[^,=[:blank:]"\\#]+([[:blank:]]*=[[:blank:]]*[^,[:blank:]"\\#]+)?([[:blank:]]*,[[:blank:]]*[^,=[:blank:]"\\#]+([[:blank:]]*=[[:blank:]]*[^,[:blank:]"\\#]+)?)*[[:blank:]]*$/{/timestamp_timeout.*timestamp_timeout/!{
+            s/[[:blank:]]*,[[:blank:]]*timestamp_timeout[[:blank:]]*=[[:blank:]]*[^,[:blank:]]+//
+            s/^([[:blank:]]*Defaults[[:blank:]]+)timestamp_timeout[[:blank:]]*=[[:blank:]]*[^,[:blank:]]+[[:blank:]]*,[[:blank:]]*/\1/
+        }}' \
+        -e "/^[[:blank:]]*Defaults.*timestamp_timeout[[:blank:]]*=.*/d" {} \;
 fi
 
 if /usr/sbin/visudo -qcf /etc/sudoers; then
