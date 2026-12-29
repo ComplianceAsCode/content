@@ -385,7 +385,7 @@ rsyslog_omfwd_authmode
 rsyslog_omfwd_streamdriver
 rsyslog_omfwd_tls
 rsyslog_remote_access_monitoring
-rsyslog_remote_loghost
+rsyslog_remote_loghost_tcp
 selinux_all_devicefiles_labeled
 selinux_context_elevation_for_sudo
 selinux_policytype
