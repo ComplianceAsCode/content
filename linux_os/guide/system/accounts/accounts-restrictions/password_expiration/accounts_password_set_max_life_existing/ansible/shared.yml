@@ -5,7 +5,7 @@
 # disruption = low
 {{{ ansible_instantiate_variables("var_accounts_maximum_age_login_defs") }}}
 
-{{% if product in ['rhel8', 'rhel9', 'rhel10'] %}}
+{{% if 'rhel' in families %}}
 - name: Validate the selected existing-account password-age ceiling
   ansible.builtin.assert:
     that:
