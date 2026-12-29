@@ -11,23 +11,15 @@
 {{%- set wrong_driver_replace = '\\1gtls"' %}}
 {{%- set missing_driver_regexp = '(?i)(^[^#\\n]*\\baction\\s*\\(\\s*type\\s*=\\s*"omfwd")((?:(?!\\bstreamdriver\\s*=)[^)])*\\))' %}}
 {{%- set missing_driver_replace = '\\1 StreamDriver="gtls"\\2' %}}
-{{%- else %}}
-{{%- set omfwd_regex = '^\\s*action\\s*\\(\\s*type\\s*=\\s*"omfwd".*' %}}
-{{%- set wrong_driver_regexp = '(?i)^(\\s*action\\s*\\(\\s*type\\s*=\\s*"omfwd"[\\s\\S]*)(streamdriver\\s*=\\s*"\\S*")([\\s\\S]*\\))$' %}}
-{{%- set wrong_driver_replace = '\\1streamdriver="ossl"\\3' %}}
-{{%- set missing_driver_regexp = '(?i)^(\\s*action\\s*\\(\\s*type\\s*=\\s*"omfwd"(?:(?!streamdriver\\s*=\\s*"\\S*")[\\s\\S])*?)(\\)\\s*)$' %}}
-{{%- set missing_driver_replace = '\\1  streamdriver="ossl"\\n\\2' %}}
-{{%- endif %}}
+
 
 - name: "{{{ rule_title }}}: search for omfwd action directive in rsyslog include files"
   ansible.builtin.find:
     paths: "/etc/rsyslog.d/"
     pattern: "*.conf"
     contains: '{{{ omfwd_regex }}}'
-{{%- if 'ubuntu' in product %}}
     # The action may have a line break before type
     read_whole_file: true
-{{%- endif %}}
   register: rsyslog_includes_with_directive
 
 - name: "{{{ rule_title }}}: search for omfwd action directive in rsyslog main config file"
@@ -35,10 +27,8 @@
     paths: "/etc"
     pattern: "rsyslog.conf"
     contains: '{{{ omfwd_regex }}}'
-{{%- if 'ubuntu' in product %}}
     # The action may have a line break before type
     read_whole_file: true
-{{%- endif %}}
   register: rsyslog_main_file_with_directive
 
 - name: "{{{ rule_title }}}: assemble list of files with existing omfwd directives"
@@ -61,3 +51,6 @@
         regexp: '{{{ missing_driver_regexp }}}'
         replace: '{{{ missing_driver_replace }}}'
       loop: "{{ rsyslog_files }}"
+{{%- else %}}
+{{{ ansible_rsyslog_omfwd(rule_title, "driver") }}}
+{{%- endif %}}

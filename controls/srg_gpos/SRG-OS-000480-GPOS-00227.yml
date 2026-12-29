@@ -205,6 +205,9 @@ controls:
           - rsyslog_cron_logging
           - rsyslog_nolisten
           - rsyslog_remote_loghost
+          {{% if product == 'rhel10' %}}
+          - rsyslog_remote_loghost_tcp
+          {{% endif %}}
 
           # disable misc
           - kernel_module_usb-storage_disabled

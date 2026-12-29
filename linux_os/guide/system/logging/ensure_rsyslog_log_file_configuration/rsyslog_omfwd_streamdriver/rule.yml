@@ -15,6 +15,10 @@ description: |-
     (GnuTLS) or <tt>ossl</tt> (OpenSSL) in each <tt>omfwd</tt> action rule.
     The <tt>ossl</tt> driver is required for environments operating in FIPS mode.
     <br /><br />
+    Automated remediation requires an existing modern TCP <tt>omfwd</tt>
+    action and the site TLS prerequisites. Migrate legacy <tt>@</tt>/<tt>@@</tt>
+    forwarding explicitly before applying this rule.
+    <br /><br />
     Example configuration in <tt>/etc/rsyslog.d/99-forwarding.conf</tt>:
     <pre>action(
       type="omfwd"
@@ -22,8 +26,19 @@ description: |-
       target="logserver.example.com"
       protocol="tcp"
       port="6514"
-      tls="on"
+      StreamDriverMode="1"
     )</pre>
+    <br /><br />
+{{%- if product == "rhel10" %}}
+    The Bash remediation requires Python 3 on the target system. If Python 3
+    is unavailable, it fails before changing configuration.
+    <br /><br />
+{{% endif %}}
+    Automated assessment and remediation cover regular <tt>/etc/rsyslog.conf</tt>
+    and direct <tt>/etc/rsyslog.d/*.conf</tt> files. They do not resolve arbitrary
+    external or nested include trees. Inventory and review those site layouts
+    separately before relying on the automated result; native syntax validation
+    alone does not establish secure forwarding in those included files.
 
 rationale: |-
     Information stored in one location is vulnerable to accidental or
@@ -72,7 +87,7 @@ fixtext: |-
       target="logserver.example.com"
       protocol="tcp"
       port="6514"
-      tls="on"
+      StreamDriverMode="1"
     )
 
     After applying the configuration, restart the rsyslog service:
