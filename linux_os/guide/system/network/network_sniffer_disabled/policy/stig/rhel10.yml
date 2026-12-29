@@ -6,7 +6,7 @@ fixtext: |-
 
     Set the promiscuous mode of an interface to "off" with the following command:
 
-    $ sudo ip link set dev &lt;devicename&gt; promisc off
+    $ sudo ip link set dev &lt;devicename&gt; multicast off promisc off
 
 checktext: |-
     Verify {{{ full_name }}} network interfaces are not in promiscuous mode with the following command:
