@@ -43,12 +43,12 @@ def remediation(tmp_path):
             for index, interface in enumerate(interfaces, 1):
                 print("{}: {}: <{}> mtu 1500 state UP link/ether 00:11:22:33:44:55".format(
                     index, interface["name"], ",".join(interface["flags"])))
-        elif len(args) == 8 and args[:3] == ["link", "set", "dev"]:
-            assert args[4:] == ["multicast", "off", "promisc", "off"], args
+        elif len(args) == 6 and args[:3] == ["link", "set", "dev"]:
+            assert args[4:] == ["promisc", "off"], args
             selected = [i for i in interfaces if i["name"].split("@")[0] == args[3]]
             assert len(selected) == 1, args
             selected[0]["flags"] = [f for f in selected[0]["flags"]
-                                    if f not in ("PROMISC", "MULTICAST")]
+                                    if f != "PROMISC"]
             calls = json.loads(calls_path.read_text())
             calls.append(args)
             calls_path.write_text(json.dumps(calls))
@@ -110,9 +110,9 @@ def test_only_promiscuous_interfaces_change_and_second_run_is_stable(remediation
                   {"name": "eth0", "flags": ["BROADCAST", "MULTICAST", "UP"]}]
     changed, state, calls = remediation(interfaces)
     assert changed == 1
-    assert "PROMISC" not in state[0]["flags"]
+    assert state[0]["flags"] == [f for f in flags if f != "PROMISC"]
     assert state[1] == interfaces[1]
-    assert calls == [["link", "set", "dev", "veth0", "multicast", "off", "promisc", "off"]]
+    assert calls == [["link", "set", "dev", "veth0", "promisc", "off"]]
     changed_again, second_state, second_calls = remediation()
     assert changed_again == 0
     assert second_state == state
@@ -125,3 +125,45 @@ def test_check_mode_does_not_mutate_interfaces(remediation):
     assert changed == 0
     assert state == interfaces
     assert calls == []
+
+
+@pytest.mark.parametrize("multicast", [True, False])
+def test_bash_disables_promiscuous_mode_and_preserves_multicast(tmp_path, multicast):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    state_path = tmp_path / "state.json"
+    flags = ["BROADCAST", "PROMISC", "UP"]
+    if multicast:
+        flags.insert(1, "MULTICAST")
+    initial = {"lo": ["LOOPBACK", "UP"], "eth0": flags}
+    state_path.write_text(json.dumps(initial))
+    fake_ip = bin_dir / "ip"
+    fake_ip.write_text(textwrap.dedent("""\
+        #!/usr/bin/env python3
+        import json
+        import os
+        import sys
+        from pathlib import Path
+
+        path = Path(os.environ["INTERFACE_STATE"])
+        interfaces = json.loads(path.read_text())
+        args = sys.argv[1:]
+        if args == ["-o", "link", "show"]:
+            for index, (name, flags) in enumerate(interfaces.items(), 1):
+                print("{}: {}: <{}> mtu 1500".format(index, name, ",".join(flags)))
+        else:
+            assert len(args) == 6 and args[:3] == ["link", "set", "dev"], args
+            assert args[4:] == ["promisc", "off"], args
+            interfaces[args[3]] = [f for f in interfaces[args[3]] if f != "PROMISC"]
+            path.write_text(json.dumps(interfaces))
+        """))
+    fake_ip.chmod(0o755)
+    script = REPO_ROOT / "linux_os/guide/system/network/network_sniffer_disabled/bash/shared.sh"
+    env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
+               INTERFACE_STATE=str(state_path))
+    expected = {name: [f for f in values if f != "PROMISC"]
+                for name, values in initial.items()}
+    for _ in range(2):
+        subprocess.run(["bash", "-e", str(script)], env=env, check=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        assert json.loads(state_path.read_text()) == expected

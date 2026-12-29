@@ -19,8 +19,6 @@
       - set
       - dev
       - "{{ (item.split(':')[1] | trim).split('@')[0] }}"
-      - multicast
-      - 'off'
       - promisc
       - 'off'
   changed_when: true
