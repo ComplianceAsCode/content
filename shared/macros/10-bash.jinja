@@ -1899,9 +1899,13 @@ mount_point_match_regexp="$(printf "^[[:space:]]*[^#].*[[:space:]]%s[[:space:]]"
 
 # If the mount point is not in /etc/fstab, get previous mount options from /etc/mtab
 if ! grep -q "$mount_point_match_regexp" /etc/fstab; then
-    # runtime opts without some automatic kernel/userspace-added defaults
-    previous_mount_opts=$(grep "$mount_point_match_regexp" /etc/mtab | head -1 |  awk '{print $4}' \
-                | sed -E "s/(rw|defaults|seclabel|{{{ mount_opt }}})(,|$)//g;s/,$//")
+    previous_mount_opts=""
+    # During an image build /etc/mtab describes the build environment, not the target system
+    if [[ $(/usr/bin/systemctl is-system-running) != "offline" ]]; then
+        # runtime opts without some automatic kernel/userspace-added defaults
+        previous_mount_opts=$(grep "$mount_point_match_regexp" /etc/mtab | head -1 |  awk '{print $4}' \
+                    | sed -E "s/(rw|defaults|seclabel|{{{ mount_opt }}})(,|$)//g;s/,$//")
+    fi
     [ "$previous_mount_opts" ] && previous_mount_opts+=","
     # In iso9660 filesystems mtab could describe a "blocksize" value, this should be reflected in
     # fstab as "block".  The next variable is to satisfy shellcheck SC2050.

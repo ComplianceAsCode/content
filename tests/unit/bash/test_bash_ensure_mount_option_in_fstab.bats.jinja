@@ -1,0 +1,47 @@
+#!/bin/bash
+
+set -pu
+
+function fake_systemctl {
+    echo "${system_state}"
+}
+
+function call_ensure_mount_option_in_fstab {
+    {{{ bash_ensure_mount_option_in_fstab("$1", "$2", "$3", "$4")
+        | replace("/usr/bin/systemctl", "fake_systemctl")
+        | replace("/etc/", "${test_dir}/")
+        | indent(4) }}}
+}
+
+setup() {
+    test_dir="$(mktemp -d)"
+    touch "${test_dir}/fstab"
+    echo "tmpfs /dev/shm tmpfs rw,seclabel,nosuid,mode=755,inode64 0 0" > "${test_dir}/mtab"
+}
+
+teardown() {
+    rm -rf -- "${test_dir}"
+}
+
+@test "bash_ensure_mount_option_in_fstab - Keep current options on a running system" {
+    system_state="running"
+    call_ensure_mount_option_in_fstab /dev/shm noexec tmpfs tmpfs
+
+    [ "$(cat "${test_dir}/fstab")" = "tmpfs /dev/shm tmpfs defaults,nosuid,mode=755,inode64,noexec 0 0" ]
+}
+
+@test "bash_ensure_mount_option_in_fstab - Ignore build environment options during an image build" {
+    system_state="offline"
+    call_ensure_mount_option_in_fstab /dev/shm noexec tmpfs tmpfs
+    call_ensure_mount_option_in_fstab /dev/shm nodev tmpfs tmpfs
+
+    [ "$(cat "${test_dir}/fstab")" = "tmpfs /dev/shm tmpfs defaults,noexec,nodev 0 0" ]
+}
+
+@test "bash_ensure_mount_option_in_fstab - Extend an existing entry during an image build" {
+    system_state="offline"
+    echo "tmpfs /dev/shm tmpfs defaults,size=2G 0 0" > "${test_dir}/fstab"
+    call_ensure_mount_option_in_fstab /dev/shm noexec tmpfs tmpfs
+
+    [ "$(cat "${test_dir}/fstab")" = "tmpfs /dev/shm tmpfs defaults,size=2G,noexec 0 0" ]
+}
