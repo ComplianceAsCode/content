@@ -4,6 +4,12 @@
 # complexity = low
 # disruption = low
 
+{{{ ansible_instantiate_variables("var_network_sniffer_disable_multicast") }}}
+
+# Only interfaces that are in promiscuous mode are changed, as in the Bash
+# remediation. Multicast is also turned off on those interfaces only when
+# var_network_sniffer_disable_multicast is set to disable.
+
 - name: "{{{ rule_title }}} - Gather network interfaces"
   ansible.builtin.command:
     cmd: ip -o link show
@@ -13,16 +19,9 @@
 
 - name: "{{{ rule_title }}} - Disable promiscuous mode"
   ansible.builtin.command:
-    argv:
-      - ip
-      - link
-      - set
-      - dev
-      - "{{ (item.split(':')[1] | trim).split('@')[0] }}"
-      - multicast
-      - 'off'
-      - promisc
-      - 'off'
+    argv: "{{ ['ip', 'link', 'set', 'dev', (item.split(':')[1] | trim).split('@')[0]]
+      + (['multicast', 'off'] if var_network_sniffer_disable_multicast == 'disable' else [])
+      + ['promisc', 'off'] }}"
   changed_when: true
   loop: "{{ network_interfaces.stdout_lines }}"
   when:

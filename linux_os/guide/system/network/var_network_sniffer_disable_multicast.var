@@ -1,0 +1,20 @@
+documentation_complete: true
+
+title: 'Disable Multicast When Disabling Promiscuous Mode'
+
+description: |-
+    preserve - Turn off promiscuous mode only and leave the multicast setting of
+    each interface unchanged.
+    <br />disable - Also turn off multicast on interfaces that are in promiscuous
+    mode, as the fix text of the RHEL DISA STIG describes.
+
+type: string
+
+operator: equals
+
+interactive: false
+
+options:
+    default: preserve
+    preserve: preserve
+    disable: disable
