@@ -975,6 +975,7 @@ When the remediation is applied duplicate occurrences of `key` are removed.
 
 #### sudo_defaults_option
 This template ensures a sudo `Defaults` options is enabled in `/etc/sudoers` or in `/etc/sudoers.d/*`.\
+The option must be in a file that sudo loads: `@includedir` skips names in `/etc/sudoers.d` that contain a `.` or end in `~`.\
 The template can check for options with and without parameters.\
 The remediations add the `Defaults` option  to `/etc/sudoers` file.
 
