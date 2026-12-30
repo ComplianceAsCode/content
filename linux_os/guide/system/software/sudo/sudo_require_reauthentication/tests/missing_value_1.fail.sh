@@ -1,7 +1,7 @@
 #!/bin/bash
 # packages = sudo
 
-{{% if product in [ 'sle16', 'slmicro6' ] %}}
+{{% if product in ['opensuse16', 'sle16', 'slmicro6'] %}}
 touch /etc/sudoers
 {{% endif %}}
 # Remove Defaults timestamp_timeout from /etc/sudoers
