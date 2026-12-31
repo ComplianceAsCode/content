@@ -1,5 +1,5 @@
 #!/bin/bash
-# platform = SUSE Linux Enterprise 16
+# platform = openSUSE 16,SUSE Linux Enterprise 16
 # packages = sudo
 
 if [ -e "/etc/sudoers" ] ; then

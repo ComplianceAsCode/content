@@ -8,7 +8,7 @@
       <criterion comment="Check Defaults targetpw is not defined in /etc/sudoers file" test_ref="test_sudoers_targetpw_not_defined" />
       <criterion comment="Check Defaults rootpw is not defined in /etc/sudoers file" test_ref="test_sudoers_rootpw_not_defined" />
       <criterion comment="Check Defaults runaspw is not defined in /etc/sudoers file" test_ref="test_sudoers_runaspw_not_defined" />
-      {{% if product in [ 'sle16', 'slmicro6' ] %}}
+      {{% if product in ['opensuse16', 'sle16', 'slmicro6'] %}}
       <criterion
           comment="test if configuration file /etc/sudoers exists for {{{ rule_id }}}"
           test_ref="test_{{{ rule_id }}}_config_file_exists"/>
@@ -16,7 +16,7 @@
       </criteria>
   </definition>
 
-  {{% if product in [ 'sle16', 'slmicro6' ] %}}
+  {{% if product in ['opensuse16', 'sle16', 'slmicro6'] %}}
   {{{ oval_config_file_exists_test('/etc/sudoers', rule_id=rule_id) }}}
   {{{ oval_config_file_exists_object('/etc/sudoers', rule_id=rule_id) }}}
   {{% endif %}}
