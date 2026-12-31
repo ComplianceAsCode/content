@@ -8,4 +8,4 @@ else
 	echo "Defaults timestamp_timeout=-1" >> /etc/sudoers 
 fi
 
-echo "Defaults timestamp_timeout=3" > /etc/sudoers.d/00-complianceascode-test.conf
+echo "Defaults timestamp_timeout=3" > /etc/sudoers.d/00-complianceascode-test

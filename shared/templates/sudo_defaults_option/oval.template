@@ -8,6 +8,7 @@
             test_ref="test_{{{ rule_id }}}_config_file_exists"/>
         {{% endif %}}
         <criterion comment="{{{ OPTION }}} is configured in /etc/sudoers or /etc/sudoers.d/" test_ref="test_{{{ OPTION }}}_sudoers" />
+        <criterion comment="{{{ OPTION }}} is configured in a file that sudo loads" test_ref="test_{{{ OPTION }}}_sudoers_loaded" />
     </criteria>
   </definition>
 
@@ -18,6 +19,17 @@
   </ind:textfilecontent54_test>
   <ind:textfilecontent54_object id="object_{{{ OPTION }}}_sudoers" version="1">
     <ind:filepath operation="pattern match">^/etc/sudoers(|\.d/.*)$</ind:filepath>
+    <ind:pattern operation="pattern match">^[\s]*Defaults\b[^!\n]*\b{{{ OPTION_REGEX }}}.*$</ind:pattern>
+    <ind:instance datatype="int" operation="greater than or equal" >1</ind:instance>
+  </ind:textfilecontent54_object>
+
+  <ind:textfilecontent54_test check="all" check_existence="{{{ OPTION_EXISTENCE }}}" id="test_{{{ OPTION }}}_sudoers_loaded"
+      comment="{{{ OPTION }}} exists in /etc/sudoers or in a file that @includedir /etc/sudoers.d loads" version="1">
+  <ind:object object_ref="object_{{{ OPTION }}}_sudoers_loaded" />
+  </ind:textfilecontent54_test>
+  <ind:textfilecontent54_object id="object_{{{ OPTION }}}_sudoers_loaded" version="1">
+    <!-- @includedir skips file names that contain "." or end in "~" -->
+    <ind:filepath operation="pattern match">^/etc/sudoers(\.d/[^/.]*[^/.~])?$</ind:filepath>
     <ind:pattern operation="pattern match">^[\s]*Defaults\b[^!\n]*\b{{{ OPTION_REGEX }}}.*$</ind:pattern>
     <ind:instance datatype="int" operation="greater than or equal" >1</ind:instance>
   </ind:textfilecontent54_object>
