@@ -4,9 +4,23 @@
 # complexity = low
 # disruption = low
 
-for user in $(awk -F':' '{ if ($3 >= {{{ uid_min }}} && $3 != {{{ nobody_uid }}}) print $1 }' /etc/passwd); do
-    # This follows the same logic of evaluation of home directories as used in OVAL.
-    if ! grep -q $user /etc/passwd | cut -d: -f6 | grep '^\/\w*\/\w\{1,\}'; then
-        sed -i "s/\($user:x:[0-9]*:[0-9]*:.*:\).*\(:.*\)$/\1\/home\/$user\2/g" /etc/passwd;
-    fi
-done
+{{%- if product == "hummingbird" %}}
+{{%- set ignored_users = "nobody|nfsnobody|65532" %}}
+{{%- else %}}
+{{%- set ignored_users = "nobody|nfsnobody" %}}
+{{%- endif %}}
+
+# Select the users the OVAL check reports: UID >= {{{ uid_min }}}, not an ignored
+# account name, login shell not nologin/false, home not of the form /<dir>/<name>.
+# If usermod refuses a user (for example one with running processes, or a
+# duplicate or malformed entry), that user stays failing and the fix exits
+# non-zero.
+home_dir_failed=0
+while IFS= read -r user; do
+    usermod -d "/home/$user" -- "$user" || home_dir_failed=1
+done < <(awk -F':' '
+    $3 ~ /^[0-9]+$/ && $3 + 0 >= {{{ uid_min }}} &&
+    $1 !~ /^({{{ ignored_users }}})$/ &&
+    $7 !~ /^(\/usr)?(\/sbin\/nologin|\/bin\/false)$/ &&
+    $6 !~ /^\/[^\/]*\/[^\/]+/ { print $1 }' /etc/passwd)
+[ "$home_dir_failed" -eq 0 ]
