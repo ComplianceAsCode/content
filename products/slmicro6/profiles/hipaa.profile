@@ -21,6 +21,12 @@ description: |-
 
 selections:
     - hipaa:all
+    - audit_sudo_log_events
+    - sshd_set_idle_timeout
+    - '!sshd_disable_rhosts_rsa'
+    - '!sshd_set_keepalive_0'
+    - '!grub2_admin_username'
+    - '!grub2_uefi_admin_username'
     - grub2_nousb_argument
     - '!dconf_db_up_to_date'
     - '!dconf_gnome_remote_access_credential_prompt'
@@ -64,6 +70,7 @@ selections:
     - '!service_zebra_disabled'
     - '!coreos_audit_option'
     - var_accounts_passwords_pam_faillock_dir=run
+    - audit_rules_enable_syscall_auditing
     - '!audit_rules_login_events_tallylog'
     - '!audit_rules_privileged_commands_crontab'
     - '!audit_rules_privileged_commands_postdrop'
