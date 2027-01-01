@@ -97,25 +97,21 @@ def check_file(path: str) -> bool:
 
 def get_rule_to_stig_dict(xml: ElementTree.ElementTree, benchmark_creator: str) -> dict:
     rules = dict()
-    for group in xml.findall(f'{XCCDF12}:Group', PREFIX_TO_NS):
-        for sub_groups in group.findall(f'{XCCDF12}:Group', PREFIX_TO_NS):
-            rules.update(get_rule_to_stig_dict(ElementTree.ElementTree(sub_groups),
-                                               benchmark_creator))
-        for rule in group.findall(f'{XCCDF12}:Rule', PREFIX_TO_NS):
-            rule_id = rule.attrib['id']
-            if benchmark_creator == "DISA":
-                stig_id = rule.find(f'{XCCDF12}:version', PREFIX_TO_NS).text
+    for rule in xml.findall(f'.//{XCCDF12}:Rule', PREFIX_TO_NS):
+        rule_id = rule.attrib['id'].replace("xccdf_mil.disa.stig_rule_", "")
+        if benchmark_creator == "DISA":
+            stig_id = rule.find(f'{XCCDF12}:version', PREFIX_TO_NS).text
+        else:
+            elm = rule.find(f"{XCCDF12}:reference[@href='{SSG_REF_URIS['stigid']}']",
+                            PREFIX_TO_NS)
+            if elm is not None:
+                stig_id = elm.text
             else:
-                elm = rule.find(f"{XCCDF12}:reference[@href='{SSG_REF_URIS['stigid']}']",
-                                PREFIX_TO_NS)
-                if elm is not None:
-                    stig_id = elm.text
-                else:
-                    continue
-            if stig_id in rules:
-                rules[stig_id].append(rule_id)
-            else:
-                rules[stig_id] = [rule_id]
+                continue
+        if stig_id in rules:
+            rules[stig_id].append(rule_id)
+        else:
+            rules[stig_id] = [rule_id]
     return rules
 
 
@@ -221,6 +217,12 @@ def print_summary(comparison: Comparison, base: dict, target: dict) -> None:
               f'{value[0]} - {value[1]}')
 
 
+def get_details_by_stig(details: dict, xml: ElementTree.ElementTree) -> dict:
+    stigs = get_rule_to_stig_dict(xml, get_creator(xml))
+    return {stig: details[rule] for stig, rules in stigs.items()
+            for rule in rules if rule in details}
+
+
 def process_stig_results(base_results: dict, target_results: dict,
                          base_tree: ElementTree.ElementTree,
                          target_tree: ElementTree.ElementTree) -> (dict, dict):
@@ -259,6 +261,9 @@ def main():
     comparison = match_results(base_tree, target_tree)
     base_rules = loop_rule_results(base_tree)
     target_rules = loop_rule_results(target_tree)
+    if file_a_different_type(base_tree, target_tree):
+        base_rules = get_details_by_stig(base_rules, base_tree)
+        target_rules = get_details_by_stig(target_rules, target_tree)
     print_summary(comparison, base_rules, target_rules)
     if comparison.are_results_same():
         exit(0)
