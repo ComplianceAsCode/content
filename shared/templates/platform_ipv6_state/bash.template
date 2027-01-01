@@ -1,0 +1,5 @@
+{{%- if STATE == "disabled" -%}}
+[ ! -d /proc/sys/net/ipv6 ]
+{{%- else -%}}
+[ -d /proc/sys/net/ipv6 ]
+{{%- endif -%}}

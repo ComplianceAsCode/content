@@ -1,0 +1,5 @@
+{{%- if STATE == "disabled" -%}}
+  ansible_facts.cmdline['ipv6.disable'] | default('0') == '1'
+{{%- else -%}}
+  ansible_facts.cmdline['ipv6.disable'] | default('0') != '1'
+{{%- endif -%}}
